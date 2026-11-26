@@ -11,6 +11,11 @@
 //No terrain: every face of the sky can show video, a terminal or animation (t2launch hook)
 //--- MISSION STRING END ---
 
+// Stock Deathmatch bans mines ($InvBanList in DMGame.cs); this test platform allows them so the stations hand them out.
+$InvBanList[DM, "Mine"] = 0;
+// The server tallies banned items separately (checkInventory drops the mine favourite while this says all mines are banned).
+$BanCount["Mine"] = 0;
+
 //--- OBJECT WRITE BEGIN ---
 new SimGroup(MissionGroup) {
 
@@ -88,7 +93,43 @@ new SimGroup(MissionGroup) {
 	new InteriorInstance(Platform) {
 		position = "0 0 280";
 		rotation = "1 0 0 0";
-		scale = "1 1 1";
+		scale = "20 40 1";
+		interiorFile = "pplat4.dif";
+		showTerrainInside = "0";
+
+		locked = "true";
+	};
+	new InteriorInstance(Wall1) {
+		position = "0 72 276";
+		rotation = "1 0 0 0";
+		scale = "19 0.5 100";
+		interiorFile = "pplat4.dif";
+		showTerrainInside = "0";
+
+		locked = "true";
+	};
+	new InteriorInstance(Wall2) {
+		position = "0 -72 276";
+		rotation = "1 0 0 0";
+		scale = "19 0.5 100";
+		interiorFile = "pplat4.dif";
+		showTerrainInside = "0";
+
+		locked = "true";
+	};
+	new InteriorInstance(Wall3) {
+		position = "72 0 276";
+		rotation = "0 0 1 90";
+		scale = "19 0.5 100";
+		interiorFile = "pplat4.dif";
+		showTerrainInside = "0";
+
+		locked = "true";
+	};
+	new InteriorInstance(Wall4) {
+		position = "-72 0 276";
+		rotation = "0 0 1 90";
+		scale = "19 0.5 100";
 		interiorFile = "pplat4.dif";
 		showTerrainInside = "0";
 
@@ -114,8 +155,40 @@ new SimGroup(MissionGroup) {
 		powerCount = "0";
 
 		new SimGroup(Team0) {
+			providesPower = "1";
 
 			powerCount = "0";
+
+			new StaticShape(Team0StationInventory1) {
+				position = "-30 0 281.2";
+				rotation = "1 0 0 0";
+				scale = "1 1 1";
+				nameTag = "Platform 1";
+				dataBlock = "StationInventory";
+				lockCount = "0";
+				homingCount = "0";
+					locked = "true";
+			};
+			new StaticShape(Team0StationInventory2) {
+				position = "30 0 281.2";
+				rotation = "1 0 0 0";
+				scale = "1 1 1";
+				nameTag = "Platform 2";
+				dataBlock = "StationInventory";
+				lockCount = "0";
+				homingCount = "0";
+					locked = "true";
+			};
+			new StaticShape(Team0StationInventory3) {
+				position = "0 45 281.2";
+				rotation = "1 0 0 0";
+				scale = "1 1 1";
+				nameTag = "Platform 3";
+				dataBlock = "StationInventory";
+				lockCount = "0";
+				homingCount = "0";
+					locked = "true";
+			};
 		};
 		new SimGroup(Team1) {
 
@@ -126,13 +199,27 @@ new SimGroup(MissionGroup) {
 				powerCount = "0";
 
 				new SpawnSphere() {
-					position = "0 0 300";
+					position = "-30 0 310";
 					rotation = "1 0 0 0";
 					scale = "1 1 1";
 					dataBlock = "SpawnSphereMarker";
 					lockCount = "0";
 					homingCount = "0";
-					radius = "8";
+					radius = "12";
+					sphereWeight = "100";
+					indoorWeight = "100";
+					outdoorWeight = "100";
+
+					locked = "true";
+				};
+				new SpawnSphere() {
+					position = "30 0 310";
+					rotation = "1 0 0 0";
+					scale = "1 1 1";
+					dataBlock = "SpawnSphereMarker";
+					lockCount = "0";
+					homingCount = "0";
+					radius = "12";
 					sphereWeight = "100";
 					indoorWeight = "100";
 					outdoorWeight = "100";
