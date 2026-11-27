@@ -169,7 +169,8 @@ function tronKillRider(%client, %why)
 {
    if (!%client.trAlive)
       return;
-   echo("TRON kill " @ %client.nameBase @ " why=" @ %why @ " pos=" @ %client.trX SPC %client.trY @ " heading=" @ %client.trHeading @ " cell=" @ %client.trCell);
+   if ($Tron::Debug)
+      echo("TRON kill " @ %client.nameBase @ " why=" @ %why @ " pos=" @ %client.trX SPC %client.trY @ " heading=" @ %client.trHeading @ " cell=" @ %client.trCell);
    %client.trAlive = false;
    if (isObject(%client.trHead))
       %client.trHead.delete();
