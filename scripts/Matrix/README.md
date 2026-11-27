@@ -1,9 +1,12 @@
 # Matrix: a map with no terrain and a living sky
 
-`Matrix` is a Deathmatch map on a single platform in the sky: no `TerrainBlock`, just a `MissionArea`, a `Sky`, a
-`Sun`, a stock Phoenix platform (`pplat4.dif`, already in every client) and spawn points. Its dark green skybox is
-the *fallback*; with the t2launch hook the six sky faces can host **views**: animations today, video, a terminal and
-the game console in later phases.
+`Matrix` is a Deathmatch map with no terrain. Its platform in the sky is about
+160 × 160 meters, with four walls, three powered inventory stations, and two
+spawn zones above the floor.
+
+On a stock client, the map uses a static dark green skybox. With the t2launch
+hook, the six sky faces can display animations, images, video (including 360°
+video), an interactive terminal, or the live game console.
 
 ## Install
 
