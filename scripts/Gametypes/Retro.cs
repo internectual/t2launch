@@ -11,10 +11,10 @@
 // Triggers (fire, alt-fire, jump, jet, throw) reach the games through Armor::onTrigger, with presses and releases.
 // Keys come back as a mask: 1 forward, 2 back, 4 strafe left, 8 strafe right.
 
-$Retro::Speed = 0.6;                 // the patched armors' top speed in every direction, metres/second
+$Retro::Speed = 0.06;                // the patched armors' top speed in every direction, metres/second
 $Retro::Eye = 2.12;                  // eye height above the feet (measured on the light armor)
-$Retro::VelMin = 0.12;              // velocity that counts as a held key
-$Retro::HoldEps = 0.25;             // put the player back when it has crept this far
+$Retro::VelMin = 0.02;               // velocity that counts as a held key
+$Retro::HoldEps = 0.03;              // put the player back when it has crept this far
 $Retro::HoldMs = 130;                // a key stays held this long after the last tick it was seen on (readings come and go while a key is down)
 $Retro::YawEps = 0.02;               // radians of turn before the view is put back
 $Retro::FloorSize = 8;
