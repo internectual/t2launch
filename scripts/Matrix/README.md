@@ -4,15 +4,17 @@
 160 × 160 meters, with four walls, three powered inventory stations, and two
 spawn zones above the floor.
 
-On a stock client, the map uses a static dark green skybox. With the t2launch
-hook, the six sky faces can display animations, images, video (including 360°
-video), an interactive terminal, or the live game console.
+The stock-client sky uses the game's own textures, with a server-side
+day/night clock, clouds, fog, wind, rain, and snow. See [Weather](WEATHER.md)
+for host controls and the spectator showcase. With the optional T2Launch
+client hook, the six sky faces can also display animations, images, video
+(including 360° video), an interactive terminal, or the live game console.
 
 ## Install
 
 Copy `zMatrix.vl2` into the game's `base/` directory (rebuild it with `python3 scripts/Matrix/build_vl2.py`), then
 host **Matrix** (Deathmatch) from the LAN profile, or from the command line:
-`T2LAUNCH_AUTOHOST_MAP=Matrix T2LAUNCH_AUTOHOST_TYPE=DM`. On a stock client the map works as a plain static sky.
+`T2LAUNCH_AUTOHOST_MAP=Matrix T2LAUNCH_AUTOHOST_TYPE=DM`. Only the host needs the pack for the stock-client weather.
 
 With the hook, loading the map turns on `t2launch_skyFullBox(1)` (the engine normally clips the lower half of the
 four sky walls at the camera's height because terrain hides it) and adds a few default views; leaving the map turns

@@ -8,7 +8,7 @@
 
 //--- MISSION STRING BEGIN ---
 //[DM]Free-for-all on a platform in the sky
-//No terrain: every face of the sky can show video, a terminal or animation (t2launch hook)
+//No terrain: watch the sky and weather change above the arena
 //--- MISSION STRING END ---
 
 // Stock Deathmatch bans mines ($InvBanList in DMGame.cs); this test platform allows them so the stations hand them out.
@@ -43,13 +43,13 @@ new SimGroup(MissionGroup) {
 		visibleDistance = "1500";
 		useSkyTextures = "1";
 		renderBottomTexture = "1";
-		SkySolidColor = "0.000000 0.020000 0.000000 0.000000";
+		SkySolidColor = "0.59 0.65 0.78 1";
 		fogDistance = "1400";
-		fogColor = "0.000000 0.040000 0.000000 1.000000";
+		fogColor = "0.59 0.65 0.78 1";
 		fogVolume1 = "0 0 0";
 		fogVolume2 = "0 0 0";
 		fogVolume3 = "0 0 0";
-		materialList = "Matrix.dml";
+		materialList = "sky_lush_blue.dml";
 		windVelocity = "0 0 0";
 		windEffectPrecipitation = "0";
 		fogVolumeColor1 = "0.000000 0.000000 0.000000 1.000000";
@@ -231,3 +231,10 @@ new SimGroup(MissionGroup) {
 	};
 };
 //--- OBJECT WRITE END ---
+
+// Optional server-side environment, independent of the mission's game type.
+if (!$MatrixWeather::Disabled && isFile("scripts/MatrixWeather.cs"))
+{
+   exec("scripts/MatrixWeather.cs");
+   matrixWeatherStart(MissionGroup, Sky);
+}

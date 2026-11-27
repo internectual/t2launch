@@ -14,7 +14,7 @@ class MatrixPackTests(unittest.TestCase):
         self.assertTrue(mission.startswith("// DisplayName = Matrix\n// MissionTypes = DM\n"))
         self.assertNotIn("TerrainBlock", mission)
         for required in ("new MissionArea(MissionArea)", "new Sky(Sky)", "new Sun()", "new SimGroup(ObserverDropPoints)",
-                         'dataBlock = "Observer"', 'new SpawnSphere()', 'materialList = "Matrix.dml"',
+                         'dataBlock = "Observer"', 'new SpawnSphere()', 'materialList = "sky_lush_blue.dml"',
                          'renderBottomTexture = "1"', 'interiorFile = "pplat4.dif"'):
             self.assertIn(required, mission)
         area = re.search(r'area = "(-?\d+) (-?\d+) (\d+) (\d+)"', mission)
@@ -44,6 +44,14 @@ class MatrixPackTests(unittest.TestCase):
                         for path in (PACK / directory).rglob("*") if path.is_file()}
             self.assertEqual(names, expected)
             self.assertIn("scripts/autoexec/Matrix.cs", names)
+            self.assertIn("scripts/MatrixWeather.cs", names)
+            self.assertIn("scripts/MatrixWeatherDemo.cs", names)
+            weather = archive.read("scripts/MatrixWeather.cs").decode()
+            self.assertNotIn("commandToClient(", weather)
+            self.assertNotIn("datablock ", weather)
+            self.assertIn('materialList = %material;', weather)
+            self.assertIn('matrixWeatherStart(MissionGroup, Sky);',
+                          archive.read("missions/Matrix.mis").decode())
             script = archive.read("scripts/autoexec/Matrix.cs").decode()
             self.assertIn("t2launch_skyFullBox(1)", script)
             self.assertIn("$T2Launch::SkyViews", script)
