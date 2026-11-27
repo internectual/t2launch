@@ -330,6 +330,8 @@ function dkPlaceMan(%cl)
       else
          %cl.dkMan.stopThread(0);
    }
+   if (%anim $= "run" && isFunction("arcadeActorKeepLoop"))
+      arcadeActorKeepLoop(%cl.dkMan);
 }
 
 // ---------------------------------------------------------------------------------------------------------

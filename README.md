@@ -1192,6 +1192,10 @@ players to press fire take joystick ports 1 and 2; others watch and can fly arou
   objects, collisions, priority, HMOVE, the server thread) runs without the game; `tests/test_atari.py` builds and
   runs it.
 
+**Matrix Side Scroll.** A stock-client platformer with the connected Player on a
+2D lane, breakable bricks, reward blocks, and a separate side-view camera. See
+the [Side Scroll host and controls guide](scripts/Matrix/SIDESCROLL.md).
+
 ## Development
 
 ### Repository layout

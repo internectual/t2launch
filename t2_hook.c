@@ -11194,6 +11194,23 @@ static int register_early_compat_commands(void) {
     return 1;
 }
 
+/* Loki #25034 dedicated Player::updateMove copies the incoming stock Move
+   to Player+0x894. Read its lateral axis and jump/jet flags from the
+   cached Move, only through a Player ConsoleMethod on the verified build. */
+static const char *arcade_move_cb(void *obj, S32 argc, const char **argv) {
+    (void)argc;
+    (void)argv;
+    if (!obj || target != &game_targets[1]) return "0 0 0";
+    const unsigned char *move = (const unsigned char *)obj + 0x894;
+    float x;
+    memcpy(&x, move + 0x18, sizeof x);
+    if (!isfinite(x) || x < -1.0f || x > 1.0f) x = 0;
+    static char value[32];
+    snprintf(value, sizeof value, "%.6g %d %d", (double)x,
+             move[0x3b] != 0, move[0x3c] != 0);
+    return value;
+}
+
 static int register_hook_commands(void) {
     if (registered) return 1;
     uint32_t table_size = 0;
@@ -11223,6 +11240,17 @@ static int register_hook_commands(void) {
     if (target->dedicated)
         Con__addMethodS(NULL, "t2launch_refreshCrcChallenge", crc_refresh_cb,
             "t2launch_refreshCrcChallenge() - recompute the CRC challenge the server expects (after a script defines shape datablocks)", 1, 1);
+    if (target == &game_targets[1]) {
+        static const unsigned char move_copy[] = {
+            0x8d,0xbb,0x94,0x08,0,0, 0x8d,0x45,0xb0,0xfc,
+            0xb9,0x10,0,0,0, 0xf3,0xa5
+        };
+        if (memcmp((const void *)0x0823F962, move_copy, sizeof move_copy) == 0) {
+            Con__addMethodS("Player", "t2launch_getArcadeMove", arcade_move_cb,
+                "player.t2launch_getArcadeMove() - last stock lateral axis, jump and jet inputs", 2, 2);
+            Con__evaluate("$T2Launch::ArcadeMove = 1;", 0, NULL, 0);
+        }
+    }
     Con__addMethodS(NULL, "dumpConsoleConstructor", dump_console_constructor_cb,
         "dumpConsoleConstructor([file]) - list every registered console function to the log and a file", 1, 2);
     if (!target->dedicated) {

@@ -1,0 +1,674 @@
+// DisplayName = Matrix Side Scroll
+// MissionTypes = DM
+
+//--- MISSION QUOTE BEGIN ---
+//One more jump.
+//--- MISSION QUOTE END ---
+
+//--- MISSION STRING BEGIN ---
+//[DM]A stock-model sidescroller based on the opening of World 1-1.
+//Cross the first pit and pass the final bricks to finish.
+//--- MISSION STRING END ---
+
+// Level data emitted by tools/make_sidescroll_mis.py.
+$Ms::Tile = 2.4;
+$Ms::Base = 300.0;
+$Ms::End = 82;
+$Ms::Finish = 81.0;
+$Ms::BoxCount = 16;
+$Ms::Backdrop = "outside";
+$Ms::EnemyStarts = "22 40";
+$Ms::Box[0] = "0 69 -2 0 0";
+$Ms::Box[1] = "71 82 -2 0 0";
+$Ms::Box[2] = "28 30 0 2 0";
+$Ms::Box[3] = "38 40 0 3 0";
+$Ms::Box[4] = "46 48 0 4 0";
+$Ms::Box[5] = "57 59 0 4 0";
+$Ms::Box[6] = "16 17 3 4 1 reward";
+$Ms::Box[7] = "20 21 3 4 0 brick";
+$Ms::Box[8] = "21 22 3 4 3 reward";
+$Ms::Box[9] = "22 23 3 4 0 brick";
+$Ms::Box[10] = "23 24 3 4 5 reward";
+$Ms::Box[11] = "24 25 3 4 0 brick";
+$Ms::Box[12] = "22 23 7 8 7 reward";
+$Ms::Box[13] = "77 78 3 4 0 brick";
+$Ms::Box[14] = "78 79 3 4 0 brick";
+$Ms::Box[15] = "79 80 3 4 0 brick";
+
+//--- OBJECT WRITE BEGIN ---
+new SimGroup(MissionGroup) {
+
+	powerCount = "0";
+	musicTrack = "lush";
+	cdTrack = "2";
+
+	new MissionArea(MissionArea) {
+		area = "-2000 -2000 4000 4000";
+		flightCeiling = "3000";
+		flightCeilingRange = "20";
+
+		locked = "true";
+	};
+	new Sky(Sky) {
+		position = "0 0 0";
+		rotation = "1 0 0 0";
+		scale = "1 1 1";
+		cloudHeightPer[0] = "0.349971";
+		cloudHeightPer[1] = "0.25";
+		cloudHeightPer[2] = "0.199973";
+		cloudSpeed1 = "0.0001";
+		cloudSpeed2 = "0.0002";
+		cloudSpeed3 = "0.0003";
+		visibleDistance = "1500";
+		useSkyTextures = "0";
+		renderBottomTexture = "0";
+		SkySolidColor = "0.22 0.33 0.43 1";
+		fogDistance = "1400";
+		fogColor = "0.22 0.33 0.43 1";
+		fogVolume1 = "0 0 0";
+		fogVolume2 = "0 0 0";
+		fogVolume3 = "0 0 0";
+		materialList = "sky_lush_blue.dml";
+		windVelocity = "0 0 0";
+		windEffectPrecipitation = "0";
+		fogVolumeColor1 = "0.000000 0.000000 0.000000 1.000000";
+		fogVolumeColor2 = "0.000000 0.000000 0.000000 1.000000";
+		fogVolumeColor3 = "0.000000 0.000000 0.000000 1.000000";
+		high_visibleDistance = "-1";
+		high_fogDistance = "-1";
+		high_fogVolume1 = "-1 0 0";
+		high_fogVolume2 = "-1 0 0";
+		high_fogVolume3 = "-1 0 0";
+
+		fogStorm3 = "0";
+		fogTintSky = "0";
+		locked = "true";
+		noRenderBans = "1";
+		useDayNightCycle = "0";
+		timeScale = "1";
+		fogStorm1 = "0";
+		fogStorm2 = "0";
+	};
+	new Sun() {
+		position = "0 0 0";
+		rotation = "1 0 0 0";
+		scale = "1 1 1";
+		direction = "0.1 0.7 -0.5";
+		color = "1.000000 0.950000 0.850000 1.000000";
+		ambient = "0.800000 0.800000 0.750000 1.000000";
+		texture[0] = "special/sunFlare";
+		texture[1] = "special/sunFlare02";
+		texture[2] = "special/LensFlare/flare01";
+		texture[3] = "special/LensFlare/flare02";
+		texture[4] = "special/LensFlare/flare03";
+		lensFlareScale = "0";
+		lensFlareIntensity = "0";
+		frontFlareSize = "0";
+		backFlareSize = "0";
+		flareColor = "0.000000 1.000000 0.000000 1.000000";
+
+		locked = "true";
+	};
+	new InteriorInstance(Platform) {
+		position = "0 0 280";
+		rotation = "1 0 0 0";
+		scale = "1 1 1";
+		interiorFile = "pplat4.dif";
+		showTerrainInside = "0";
+
+		locked = "true";
+	};
+	new SimGroup(ObserverDropPoints) {
+
+		powerCount = "0";
+
+		new Camera() {
+			position = "12 -24 309";
+			rotation = "1 0 0 0";
+			scale = "1 1 1";
+			dataBlock = "Observer";
+			lockCount = "0";
+			homingCount = "0";
+
+			locked = "true";
+		};
+	};
+	new SimGroup(Teams) {
+
+		powerCount = "0";
+
+		new SimGroup(Team0) {
+
+			powerCount = "0";
+		};
+		new SimGroup(Team1) {
+
+			powerCount = "0";
+
+			new SimGroup(spawnspheres) {
+
+				powerCount = "0";
+
+				new SpawnSphere() {
+					position = "0 0 300";
+					rotation = "1 0 0 0";
+					scale = "1 1 1";
+					dataBlock = "SpawnSphereMarker";
+					lockCount = "0";
+					homingCount = "0";
+					radius = "8";
+					sphereWeight = "100";
+					indoorWeight = "100";
+					outdoorWeight = "100";
+
+					locked = "true";
+				};
+			};
+		};
+	};
+	new TSStatic(MsGround0) {
+		shapeName = "stackable1l.dts";
+		position = "3.600 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck0) {
+		shapeName = "stackable1l.dts";
+		position = "3.600 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround3) {
+		shapeName = "stackable1l.dts";
+		position = "10.800 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck3) {
+		shapeName = "stackable1l.dts";
+		position = "10.800 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround6) {
+		shapeName = "stackable1l.dts";
+		position = "18.000 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck6) {
+		shapeName = "stackable1l.dts";
+		position = "18.000 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround9) {
+		shapeName = "stackable1l.dts";
+		position = "25.200 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck9) {
+		shapeName = "stackable1l.dts";
+		position = "25.200 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround12) {
+		shapeName = "stackable1l.dts";
+		position = "32.400 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck12) {
+		shapeName = "stackable1l.dts";
+		position = "32.400 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround15) {
+		shapeName = "stackable1l.dts";
+		position = "39.600 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck15) {
+		shapeName = "stackable1l.dts";
+		position = "39.600 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround18) {
+		shapeName = "stackable1l.dts";
+		position = "46.800 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck18) {
+		shapeName = "stackable1l.dts";
+		position = "46.800 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround21) {
+		shapeName = "stackable1l.dts";
+		position = "54.000 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck21) {
+		shapeName = "stackable1l.dts";
+		position = "54.000 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround24) {
+		shapeName = "stackable1l.dts";
+		position = "61.200 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck24) {
+		shapeName = "stackable1l.dts";
+		position = "61.200 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround27) {
+		shapeName = "stackable1l.dts";
+		position = "68.400 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck27) {
+		shapeName = "stackable1l.dts";
+		position = "68.400 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround30) {
+		shapeName = "stackable1l.dts";
+		position = "75.600 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck30) {
+		shapeName = "stackable1l.dts";
+		position = "75.600 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround33) {
+		shapeName = "stackable1l.dts";
+		position = "82.800 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck33) {
+		shapeName = "stackable1l.dts";
+		position = "82.800 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround36) {
+		shapeName = "stackable1l.dts";
+		position = "90.000 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck36) {
+		shapeName = "stackable1l.dts";
+		position = "90.000 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround39) {
+		shapeName = "stackable1l.dts";
+		position = "97.200 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck39) {
+		shapeName = "stackable1l.dts";
+		position = "97.200 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround42) {
+		shapeName = "stackable1l.dts";
+		position = "104.400 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck42) {
+		shapeName = "stackable1l.dts";
+		position = "104.400 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround45) {
+		shapeName = "stackable1l.dts";
+		position = "111.600 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck45) {
+		shapeName = "stackable1l.dts";
+		position = "111.600 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround48) {
+		shapeName = "stackable1l.dts";
+		position = "118.800 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck48) {
+		shapeName = "stackable1l.dts";
+		position = "118.800 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround51) {
+		shapeName = "stackable1l.dts";
+		position = "126.000 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck51) {
+		shapeName = "stackable1l.dts";
+		position = "126.000 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround54) {
+		shapeName = "stackable1l.dts";
+		position = "133.200 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck54) {
+		shapeName = "stackable1l.dts";
+		position = "133.200 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround57) {
+		shapeName = "stackable1l.dts";
+		position = "140.400 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck57) {
+		shapeName = "stackable1l.dts";
+		position = "140.400 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround60) {
+		shapeName = "stackable1l.dts";
+		position = "147.600 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck60) {
+		shapeName = "stackable1l.dts";
+		position = "147.600 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround63) {
+		shapeName = "stackable1l.dts";
+		position = "154.800 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck63) {
+		shapeName = "stackable1l.dts";
+		position = "154.800 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround66) {
+		shapeName = "stackable1l.dts";
+		position = "162.000 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck66) {
+		shapeName = "stackable1l.dts";
+		position = "162.000 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround71) {
+		shapeName = "stackable1l.dts";
+		position = "174.000 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck71) {
+		shapeName = "stackable1l.dts";
+		position = "174.000 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround74) {
+		shapeName = "stackable1l.dts";
+		position = "181.200 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck74) {
+		shapeName = "stackable1l.dts";
+		position = "181.200 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround77) {
+		shapeName = "stackable1l.dts";
+		position = "188.400 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck77) {
+		shapeName = "stackable1l.dts";
+		position = "188.400 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "1.4118 1.6500 0.1171";
+	};
+	new TSStatic(MsGround80) {
+		shapeName = "stackable1l.dts";
+		position = "194.400 5.000 295.200";
+		rotation = "1 0 0 0";
+		scale = "0.9412 1.6000 2.2244";
+	};
+	new TSStatic(MsDeck80) {
+		shapeName = "stackable1l.dts";
+		position = "194.400 4.820 299.760";
+		rotation = "1 0 0 0";
+		scale = "0.9412 1.6500 0.1171";
+	};
+	new TSStatic(MsPipe0) {
+		shapeName = "nexusbase.dts";
+		position = "69.600 4.750 300.000";
+		rotation = "1 0 0 0";
+		scale = "1.0400 1.0400 10.9726";
+	};
+	new TSStatic(MsLip0) {
+		shapeName = "nexusbase.dts";
+		position = "69.600 4.750 304.280";
+		rotation = "1 0 0 0";
+		scale = "1.1500 1.1500 1.2968";
+	};
+	new TSStatic(MsCollar0) {
+		shapeName = "nexusbase.dts";
+		position = "69.600 4.750 300.210";
+		rotation = "1 0 0 0";
+		scale = "1.1000 1.1000 0.7500";
+	};
+	new TSStatic(MsPipe1) {
+		shapeName = "nexusbase.dts";
+		position = "93.600 4.750 300.000";
+		rotation = "1 0 0 0";
+		scale = "1.0400 1.0400 16.9576";
+	};
+	new TSStatic(MsLip1) {
+		shapeName = "nexusbase.dts";
+		position = "93.600 4.750 306.680";
+		rotation = "1 0 0 0";
+		scale = "1.1500 1.1500 1.2968";
+	};
+	new TSStatic(MsCollar1) {
+		shapeName = "nexusbase.dts";
+		position = "93.600 4.750 300.210";
+		rotation = "1 0 0 0";
+		scale = "1.1000 1.1000 0.7500";
+	};
+	new TSStatic(MsPipe2) {
+		shapeName = "nexusbase.dts";
+		position = "112.800 4.750 300.000";
+		rotation = "1 0 0 0";
+		scale = "1.0400 1.0400 22.9426";
+	};
+	new TSStatic(MsLip2) {
+		shapeName = "nexusbase.dts";
+		position = "112.800 4.750 309.080";
+		rotation = "1 0 0 0";
+		scale = "1.1500 1.1500 1.2968";
+	};
+	new TSStatic(MsCollar2) {
+		shapeName = "nexusbase.dts";
+		position = "112.800 4.750 300.210";
+		rotation = "1 0 0 0";
+		scale = "1.1000 1.1000 0.7500";
+	};
+	new TSStatic(MsPipe3) {
+		shapeName = "nexusbase.dts";
+		position = "139.200 4.750 300.000";
+		rotation = "1 0 0 0";
+		scale = "1.0400 1.0400 22.9426";
+	};
+	new TSStatic(MsLip3) {
+		shapeName = "nexusbase.dts";
+		position = "139.200 4.750 309.080";
+		rotation = "1 0 0 0";
+		scale = "1.1500 1.1500 1.2968";
+	};
+	new TSStatic(MsCollar3) {
+		shapeName = "nexusbase.dts";
+		position = "139.200 4.750 300.210";
+		rotation = "1 0 0 0";
+		scale = "1.1000 1.1000 0.7500";
+	};
+	new TSStatic(MsBlock0) {
+		shapeName = "stackable2m.dts";
+		position = "39.600 3.450 307.200";
+		rotation = "1 0 0 0";
+		scale = "2.1818 1.4000 2.2857";
+	};
+	new TSStatic(MsBadge0) {
+		shapeName = "octahedron.dts";
+		position = "39.600 1.550 308.496";
+		rotation = "1 0 0 0";
+		scale = "0.6200 0.1200 0.6200";
+	};
+	new TSStatic(MsBlock1) {
+		shapeName = "stackable1l.dts";
+		position = "49.200 3.450 307.200";
+		rotation = "1 0 0 0";
+		scale = "0.4706 1.4000 1.1707";
+	};
+	new TSStatic(MsBlock2) {
+		shapeName = "stackable2m.dts";
+		position = "51.600 3.450 307.200";
+		rotation = "1 0 0 0";
+		scale = "2.1818 1.4000 2.2857";
+	};
+	new TSStatic(MsBadge2) {
+		shapeName = "octahedron.dts";
+		position = "51.600 1.550 308.496";
+		rotation = "1 0 0 0";
+		scale = "0.6200 0.1200 0.6200";
+	};
+	new TSStatic(MsBlock3) {
+		shapeName = "stackable1l.dts";
+		position = "54.000 3.450 307.200";
+		rotation = "1 0 0 0";
+		scale = "0.4706 1.4000 1.1707";
+	};
+	new TSStatic(MsBlock4) {
+		shapeName = "stackable2m.dts";
+		position = "56.400 3.450 307.200";
+		rotation = "1 0 0 0";
+		scale = "2.1818 1.4000 2.2857";
+	};
+	new TSStatic(MsBadge4) {
+		shapeName = "octahedron.dts";
+		position = "56.400 1.550 308.496";
+		rotation = "1 0 0 0";
+		scale = "0.6200 0.1200 0.6200";
+	};
+	new TSStatic(MsBlock5) {
+		shapeName = "stackable1l.dts";
+		position = "58.800 3.450 307.200";
+		rotation = "1 0 0 0";
+		scale = "0.4706 1.4000 1.1707";
+	};
+	new TSStatic(MsBlock6) {
+		shapeName = "stackable2m.dts";
+		position = "54.000 3.450 316.800";
+		rotation = "1 0 0 0";
+		scale = "2.1818 1.4000 2.2857";
+	};
+	new TSStatic(MsBadge6) {
+		shapeName = "octahedron.dts";
+		position = "54.000 1.550 318.096";
+		rotation = "1 0 0 0";
+		scale = "0.6200 0.1200 0.6200";
+	};
+	new TSStatic(MsBlock7) {
+		shapeName = "stackable1l.dts";
+		position = "186.000 3.450 307.200";
+		rotation = "1 0 0 0";
+		scale = "0.4706 1.4000 1.1707";
+	};
+	new TSStatic(MsBlock8) {
+		shapeName = "stackable1l.dts";
+		position = "188.400 3.450 307.200";
+		rotation = "1 0 0 0";
+		scale = "0.4706 1.4000 1.1707";
+	};
+	new TSStatic(MsBlock9) {
+		shapeName = "stackable1l.dts";
+		position = "190.800 3.450 307.200";
+		rotation = "1 0 0 0";
+		scale = "0.4706 1.4000 1.1707";
+	};
+	new TSStatic(MsBackdrop0) {
+		shapeName = "stackable1l.dts";
+		position = "81.600 11.000 298.500";
+		rotation = "1 0 0 0";
+		scale = "2.9000 2.0000 2.5000";
+	};
+	new TSStatic(MsBackdrop1) {
+		shapeName = "stackable1l.dts";
+		position = "151.200 11.000 298.500";
+		rotation = "1 0 0 0";
+		scale = "2.9000 2.0000 2.5000";
+	};
+	new TSStatic(MsBackdrop2) {
+		shapeName = "stackable1l.dts";
+		position = "189.600 11.000 298.500";
+		rotation = "1 0 0 0";
+		scale = "2.9000 2.0000 2.5000";
+	};
+	new TSStatic(MsExitMarker) {
+		shapeName = "banner_unity.dts";
+		position = "194.400 1.500 300.000";
+		rotation = "1 0 0 0";
+		scale = "0.8000 0.8000 0.8000";
+	};
+};
+//--- OBJECT WRITE END ---
