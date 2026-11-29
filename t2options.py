@@ -576,12 +576,12 @@ OPTIONS = (
            env="T2LAUNCH_OPENAL_VOLUME_FIX",
            help="Apply in-game volume to interface sounds, the shell hum, and music, which "
                 "Loki's OpenAL otherwise plays at full volume. Loki only; OpenAL Soft needs no fix."),
-    Option("audio.backend", "Audio", "Sound output layer", "choice", "builtin",
+    Option("audio.backend", "Audio", "Sound output layer", "choice", "openal",
            choices=("builtin", "padsp", "openal"), env="T2LAUNCH_AUDIO_BACKEND",
-           help="builtin: T2Launch's own OSS-to-PulseAudio layer (device choice, no padsp aborts "
-                "when changing servers). padsp: the legacy libpulsedsp shim. openal: replace the "
-                "game's Loki OpenAL with the system's OpenAL Soft through t2_openal.so (needs the "
-                "32-bit OpenAL Soft package; falls back to builtin without it)."),
+           help="openal: replace the game's Loki OpenAL with the system's OpenAL Soft through "
+                "t2_openal.so (needs the 32-bit OpenAL Soft package; falls back to builtin without it). "
+                "builtin: Loki OpenAL with T2Launch's own OSS-to-PulseAudio layer. padsp: Loki OpenAL "
+                "with the legacy libpulsedsp shim."),
     Option("audio.output_device", "Audio", "Output device", "text", "",
            env="T2LAUNCH_AUDIO_OUTPUT", devices="sinks", requires=(("audio.backend", ("builtin", "openal")),),
            help="PulseAudio/PipeWire sink name (see `pactl list short sinks`); blank uses the default."),

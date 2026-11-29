@@ -314,7 +314,7 @@ class OptionTests(unittest.TestCase):
         audio_env = t2options.launch_env({"audio.output_device": "alsa_output.test",
                                           "audio.mic_gain": 2.0,
                                           "audio.mic_gate": 4.0}, HOOKED)
-        self.assertEqual(audio_env["T2LAUNCH_AUDIO_BACKEND"], "builtin")
+        self.assertEqual(audio_env["T2LAUNCH_AUDIO_BACKEND"], "openal")
         self.assertEqual(audio_env["T2LAUNCH_AUDIO_OUTPUT"], "alsa_output.test")
         self.assertEqual(float(audio_env["T2LAUNCH_MIC_GAIN"]), 2.0)
         self.assertEqual(float(audio_env["T2LAUNCH_MIC_GATE"]), 4.0)

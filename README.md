@@ -257,7 +257,7 @@ the bundled Loki-era libraries in `runtime/compat-libs/`.
 | `T2LAUNCH_SERVER_RESTART=1` | Restart the dedicated server after a crash |
 | `T2LAUNCH_SOFTWARE_GL=1` | Use software GL instead of the hardware driver |
 | `T2LAUNCH_USE_PADSP=0` | Run the game with no sound layer at all |
-| `T2LAUNCH_AUDIO_BACKEND` | `builtin` (default, `t2_oss.so`), `padsp` (the legacy libpulsedsp shim), or `openal` (OpenAL Soft through `t2_openal.so`) |
+| `T2LAUNCH_AUDIO_BACKEND` | `openal` (default, OpenAL Soft through `t2_openal.so`), `builtin` (Loki OpenAL on `t2_oss.so`), or `padsp` (Loki OpenAL on the legacy libpulsedsp shim) |
 | `T2LAUNCH_OPENAL_DEVICE` | With `openal`: OpenAL Soft device name to open instead of the default |
 | `T2LAUNCH_OPENAL_FREQUENCY` | With `openal`: force the mixing rate in Hz (default: the device's own) |
 | `T2LAUNCH_OPENAL_TRACE=1` | With `openal`: log device setup and music streaming |
@@ -300,11 +300,11 @@ once and is remembered in the game's prefs (`$pref::T2Launch::AudioOutput` /
 Voice on the wire is still the game's GSM codec. `T2LAUNCH_AUDIO_BACKEND=padsp`
 restores the old shim.
 
-`T2LAUNCH_AUDIO_BACKEND=openal` (Audio > Sound output layer > openal) replaces
-Loki's OpenAL with the system's OpenAL Soft, which mixes in floating point,
+By default (`T2LAUNCH_AUDIO_BACKEND=openal`, Audio > Sound output layer) the
+launcher replaces Loki's OpenAL with the system's OpenAL Soft, which mixes in floating point,
 resamples properly, and talks to PipeWire/PulseAudio itself. Install the 32-bit
 package (`lib32-openal`, `libopenal1:i386`, or `openal-soft.i686`); without it
-the launcher prints a note and keeps Loki. The game folder is not touched:
+the launcher prints a note and keeps Loki on `t2_oss.so` (the `builtin` layer). The game folder is not touched:
 `t2_realign.so` sends the client's `dlopen("./libopenal.so.0")` to
 `t2_openal.so`, which accepts the Loki calls Tribes 2 makes and forwards them:
 

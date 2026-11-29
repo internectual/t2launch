@@ -456,7 +456,7 @@ launch_game() {
     # t2_openal.so, which runs on the host's 32-bit OpenAL Soft. Loki's OSS
     # output is then unused, so neither OSS layer is preloaded.
     local openal_shim=""
-    if [[ "${T2LAUNCH_AUDIO_BACKEND:-builtin}" == "openal" ]]; then
+    if [[ "${T2LAUNCH_AUDIO_BACKEND:-openal}" == "openal" ]]; then
         local openal_soft="" candidate
         for candidate in /usr/lib32/libopenal.so.1 /usr/lib/i386-linux-gnu/libopenal.so.1 /usr/lib/libopenal.so.1; do
             # EI_CLASS 1: a 32-bit library (Arch's /usr/lib copy is 64-bit).
@@ -479,7 +479,7 @@ launch_game() {
     local preload=()
     [[ "$LOAD_HOOK" == "1" ]] && preload+=("$support_dir/t2_hook.so")
     if [[ "$USE_PADSP" == "1" && -z "$openal_shim" ]]; then
-        if [[ "${T2LAUNCH_AUDIO_BACKEND:-builtin}" != "padsp" && -f "$support_dir/t2_oss.so" ]]; then
+        if [[ "${T2LAUNCH_AUDIO_BACKEND:-openal}" != "padsp" && -f "$support_dir/t2_oss.so" ]]; then
             preload+=("$support_dir/t2_oss.so")
         elif [[ -n "$pulse_dsp" ]]; then
             preload+=("$pulse_dsp")
