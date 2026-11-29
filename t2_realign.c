@@ -14,18 +14,25 @@
  * other functions that must not run inside an extra frame, and they tolerate
  * the old alignment.
  *
+ * With T2LAUNCH_OPENAL_SHIM=/path/to/t2_openal.so it also sends the game's
+ * dlopen("./libopenal.so.0") to that shim, which runs the game's Loki OpenAL
+ * calls on the host's OpenAL Soft (see t2_openal.c).
+ *
  * Usage: LD_AUDIT=/path/to/t2_realign.so ./tribes2.dynamic
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <elf.h>
+#include <fcntl.h>
 #include <link.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 enum { OBJECT_OTHER = 1, OBJECT_OLD = 2, OBJECT_MODERN = 3 };
@@ -258,7 +265,8 @@ static int classify(const char *path) {
     if (!path || !path[0]) return OBJECT_OLD;  /* the main executable */
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;
-    if (strstr(base, "t2_realign") || strstr(base, "t2_hook") || has_prefix(base, "linux-gate"))
+    if (strstr(base, "t2_realign") || strstr(base, "t2_hook") || strstr(base, "t2_openal") ||
+        has_prefix(base, "linux-gate"))
         return OBJECT_OTHER;  /* built with -mstackrealign, or the vDSO */
     if (has_prefix(path, "/usr/lib32/") || has_prefix(path, "/lib32/") ||
         has_prefix(path, "/usr/lib/i386-linux-gnu/") || has_prefix(path, "/lib/i386-linux-gnu/") ||
@@ -272,6 +280,31 @@ static int classify(const char *path) {
     return OBJECT_OLD;
 }
 
+/* The volume fix is tuned to Loki's mixer. A libopenal.so.0 that is really
+   another library (for example OpenAL Soft copied or linked under that name)
+   must not get it, so look for Loki's own alInitLoki export in the file. */
+static int is_loki_openal(const char *path) {
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    if (strcmp(base, "libopenal.so.0") != 0) return 0;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 1;
+    struct stat info;
+    int loki = 1;
+    if (fstat(fd, &info) == 0 && info.st_size > 0 && info.st_size < (64 << 20)) {
+        void *data = mmap(NULL, (size_t)info.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (data != MAP_FAILED) {
+            static const char marker[] = "alInitLoki";
+            loki = memmem(data, (size_t)info.st_size, marker, sizeof(marker)) != NULL;
+            munmap(data, (size_t)info.st_size);
+        }
+    }
+    close(fd);
+    return loki;
+}
+
+static char openal_shim[PATH_MAX];
+
 unsigned int la_version(unsigned int version) {
     const char *flag = getenv("T2LAUNCH_REALIGN_DEBUG");
     debug = flag && strcmp(flag, "1") == 0;
@@ -279,20 +312,37 @@ unsigned int la_version(unsigned int version) {
     trace_al = al_flag && strcmp(al_flag, "1") == 0;
     const char *fix_flag = getenv("T2LAUNCH_OPENAL_VOLUME_FIX");
     volume_fix = !fix_flag || strcmp(fix_flag, "0") != 0;
+    const char *shim = getenv("T2LAUNCH_OPENAL_SHIM");
+    if (shim && shim[0] == '/' && strlen(shim) < sizeof(openal_shim) && access(shim, R_OK) == 0)
+        strcpy(openal_shim, shim);
+    else if (shim && shim[0])
+        fprintf(stderr, "[t2_realign] OpenAL shim %s not found; using the game's libopenal.so.0\n", shim);
     return version < LAV_CURRENT ? version : LAV_CURRENT;
 }
 
 unsigned int la_objopen(struct link_map *map, Lmid_t lmid, uintptr_t *cookie) {
     (void)lmid;
     int kind = classify(map->l_name);
-    const char *base = strrchr(map->l_name, '/');
-    base = base ? base + 1 : map->l_name;
-    *cookie = (uintptr_t)kind | (strcmp(base, "libopenal.so.0") == 0 ? OBJECT_OPENAL : 0);
+    *cookie = (uintptr_t)kind | (is_loki_openal(map->l_name) ? OBJECT_OPENAL : 0);
     if (debug)
         fprintf(stderr, "[t2_realign] %s: %s\n",
                 kind == OBJECT_OLD ? "old" : kind == OBJECT_MODERN ? "modern" : "other",
                 map->l_name[0] ? map->l_name : "(main program)");
     return LA_FLG_BINDTO | LA_FLG_BINDFROM;
+}
+
+/* Send the game's dlopen("./libopenal.so.0") to the OpenAL Soft shim. */
+char *la_objsearch(const char *name, uintptr_t *cookie, unsigned int flag) {
+    (void)cookie;
+    if (openal_shim[0] && flag == LA_SER_ORIG && name) {
+        const char *base = strrchr(name, '/');
+        base = base ? base + 1 : name;
+        if (strcmp(base, "libopenal.so.0") == 0) {
+            if (debug) fprintf(stderr, "[t2_realign] %s -> %s\n", name, openal_shim);
+            return openal_shim;
+        }
+    }
+    return (char *)name;
 }
 
 uintptr_t la_symbind32(Elf32_Sym *sym, unsigned int ndx, uintptr_t *refcook,

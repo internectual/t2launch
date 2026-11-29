@@ -423,7 +423,7 @@ launch_game() {
     for artifact in t2_hook.so rsa_helper t2_realign.so; do
         [[ -x "$support_dir/$artifact" ]] || rebuild=1
     done
-    for source in t2_hook.c t2_sky.h t2_ytmesh.h t2_reshade.h t2_fx.cpp t2_fx.h rsa_helper.c t2_realign.c t2_oss.c; do
+    for source in t2_hook.c t2_sky.h t2_ytmesh.h t2_reshade.h t2_fx.cpp t2_fx.h rsa_helper.c t2_realign.c t2_oss.c t2_openal.c; do
         for artifact in t2_hook.so rsa_helper t2_realign.so; do
             [[ "$REPO_DIR/$source" -nt "$support_dir/$artifact" ]] && rebuild=1
         done
@@ -452,9 +452,33 @@ launch_game() {
         exit 1
     fi
 
+    # audio.backend=openal: t2_realign sends the game's libopenal.so.0 to
+    # t2_openal.so, which runs on the host's 32-bit OpenAL Soft. Loki's OSS
+    # output is then unused, so neither OSS layer is preloaded.
+    local openal_shim=""
+    if [[ "${T2LAUNCH_AUDIO_BACKEND:-builtin}" == "openal" ]]; then
+        local openal_soft="" candidate
+        for candidate in /usr/lib32/libopenal.so.1 /usr/lib/i386-linux-gnu/libopenal.so.1 /usr/lib/libopenal.so.1; do
+            # EI_CLASS 1: a 32-bit library (Arch's /usr/lib copy is 64-bit).
+            if [[ -e "$candidate" && "$(od -An -tx1 -j4 -N1 "$candidate" 2>/dev/null | tr -d ' ')" == "01" ]]; then
+                openal_soft="$candidate"
+                break
+            fi
+        done
+        if [[ ! -f "$support_dir/t2_openal.so" ]]; then
+            echo "NOTE: t2_openal.so was not built; using the game's Loki OpenAL." >&2
+        elif [[ -z "$openal_soft" ]]; then
+            echo "NOTE: no 32-bit OpenAL Soft found; using the game's Loki OpenAL. Install it:" >&2
+            install_hint lib32-openal libopenal1:i386 openal-soft.i686
+        else
+            openal_shim="$support_dir/t2_openal.so"
+            echo "[t2launch] Sound: OpenAL Soft ($openal_soft) through t2_openal.so"
+        fi
+    fi
+
     local preload=()
     [[ "$LOAD_HOOK" == "1" ]] && preload+=("$support_dir/t2_hook.so")
-    if [[ "$USE_PADSP" == "1" ]]; then
+    if [[ "$USE_PADSP" == "1" && -z "$openal_shim" ]]; then
         if [[ "${T2LAUNCH_AUDIO_BACKEND:-builtin}" != "padsp" && -f "$support_dir/t2_oss.so" ]]; then
             preload+=("$support_dir/t2_oss.so")
         elif [[ -n "$pulse_dsp" ]]; then
@@ -589,6 +613,7 @@ PY
                "T2_GAME_DIR=$HOST_GAME_PATH"
                "T2_LIBRARY_PATH=$compat_dir:$HOST_GAME_PATH"
                "T2_GAME_AUDIT=$support_dir/t2_realign.so"
+               "T2LAUNCH_OPENAL_SHIM=$openal_shim"
                "T2_GAME_PRELOAD=$(IFS=:; echo "${preload[*]}")"
                "T2_RESIZE_SCRIPT=$ROOT_DIR/window_resize.sh"
                "T2_PREFS_FILE=$HOME/.loki/$GAME_NAME/base/prefs/ClientPrefs.cs"

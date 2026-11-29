@@ -327,6 +327,10 @@ class OptionTests(unittest.TestCase):
                              [("A.INI", "A.INI"), ("b.ini", "b.ini")])
             self.assertEqual(t2options.device_choices("reshade_presets", folder + "/missing"), [])
         self.assertEqual(t2options.BY_KEY["video.reshade_preset"].devices, "reshade_presets")
+        openal_env = t2options.launch_env({"audio.backend": "openal",
+                                           "audio.output_device": "alsa_output.usb"}, HOOKED)
+        self.assertEqual(openal_env["T2LAUNCH_AUDIO_BACKEND"], "openal")
+        self.assertEqual(openal_env["T2LAUNCH_AUDIO_OUTPUT"], "alsa_output.usb")
         legacy_env = t2options.launch_env({"audio.backend": "padsp",
                                            "audio.output_device": "ignored"}, HOOKED)
         self.assertEqual(legacy_env["T2LAUNCH_AUDIO_BACKEND"], "padsp")

@@ -575,19 +575,21 @@ OPTIONS = (
     Option("audio.openal_volume_fix", "Audio", "Volume slider fix", "bool", True,
            env="T2LAUNCH_OPENAL_VOLUME_FIX",
            help="Apply in-game volume to interface sounds, the shell hum, and music, which "
-                "Loki's OpenAL otherwise plays at full volume."),
+                "Loki's OpenAL otherwise plays at full volume. Loki only; OpenAL Soft needs no fix."),
     Option("audio.backend", "Audio", "Sound output layer", "choice", "builtin",
-           choices=("builtin", "padsp"), env="T2LAUNCH_AUDIO_BACKEND",
+           choices=("builtin", "padsp", "openal"), env="T2LAUNCH_AUDIO_BACKEND",
            help="builtin: T2Launch's own OSS-to-PulseAudio layer (device choice, no padsp aborts "
-                "when changing servers). padsp: the legacy libpulsedsp shim."),
+                "when changing servers). padsp: the legacy libpulsedsp shim. openal: replace the "
+                "game's Loki OpenAL with the system's OpenAL Soft through t2_openal.so (needs the "
+                "32-bit OpenAL Soft package; falls back to builtin without it)."),
     Option("audio.output_device", "Audio", "Output device", "text", "",
-           env="T2LAUNCH_AUDIO_OUTPUT", devices="sinks", requires=(("audio.backend", ("builtin",)),),
+           env="T2LAUNCH_AUDIO_OUTPUT", devices="sinks", requires=(("audio.backend", ("builtin", "openal")),),
            help="PulseAudio/PipeWire sink name (see `pactl list short sinks`); blank uses the default."),
     Option("audio.input_device", "Audio", "Microphone device", "text", "",
-           env="T2LAUNCH_AUDIO_INPUT", devices="sources", requires=(("audio.backend", ("builtin",)),),
+           env="T2LAUNCH_AUDIO_INPUT", devices="sources", requires=(("audio.backend", ("builtin", "openal")),),
            help="PulseAudio/PipeWire source name (see `pactl list short sources`); blank uses the default."),
     Option("audio.mic_gain", "Audio", "Microphone gain", "float", 1.0, minimum=0.0, maximum=8.0,
-           env="T2LAUNCH_MIC_GAIN", requires=(("audio.backend", ("builtin",)),),
+           env="T2LAUNCH_MIC_GAIN", requires=(("audio.backend", ("builtin", "openal")),),
            help="Linear gain applied to the microphone before the game's voice encoder."),
     Option("audio.mic_gate", "Audio", "Microphone noise gate", "float", 0.0, minimum=0.0, maximum=50.0,
            env="T2LAUNCH_MIC_GATE", requires=(("audio.backend", ("builtin",)),),

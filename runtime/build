@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the Tribes 2 support binaries with the host's 32-bit toolchain: the
-# hook, the RSA helper, and the stack-realignment audit module. Output goes to
+# hook, the RSA helper, the stack-realignment audit module, and the audio shims. Output goes to
 # games/tribes2/ by default.
 set -Eeuo pipefail
 
@@ -28,6 +28,15 @@ if ! gcc "${CFLAGS[@]}" -o "$STAGE/rsa_helper" "$REPO_DIR/rsa_helper.c" -lgmp; t
     echo "  Debian/Ubuntu: sudo apt install libgmp-dev:i386" >&2
     echo "  Fedora:        sudo dnf install gmp-devel.i686" >&2
     exit 1
+fi
+# The OpenAL Soft shim (audio.backend=openal) has no build dependencies; it
+# loads the host's libopenal.so.1 at run time.
+if gcc "${CFLAGS[@]}" -std=gnu99 -fvisibility=hidden -shared -fPIC -o "$STAGE/t2_openal.so" \
+        "$REPO_DIR/t2_openal.c" -pthread -ldl; then
+    mv -f "$STAGE/t2_openal.so" "$OUT_DIR/"
+else
+    rm -f "$OUT_DIR/t2_openal.so"
+    echo "NOTE: t2_openal.so not built; audio.backend=openal is unavailable." >&2
 fi
 # The OSS shim for the game's sound is optional: without the PulseAudio headers
 # run-game falls back to padsp.

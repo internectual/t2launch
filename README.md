@@ -69,6 +69,7 @@ sudo pacman -Syu --needed \
 | `lib32-libx11`, `lib32-libxext`, `lib32-libxrandr` | X11 windowing (the bundled SDL links XRandR) |
 | `lib32-freetype2` | TrueType text rendering |
 | `lib32-libpulse` | `t2_oss.so` (built from `t2_oss.c`) gives Loki OpenAL its OSS `/dev/dsp` through PulseAudio/PipeWire; `padsp` is the fallback |
+| `lib32-openal` (optional) | OpenAL Soft for `audio.backend=openal`, which replaces the game's Loki OpenAL |
 | `lib32-gmp` | the RSA helper used for TribesNext authentication |
 | `gcc` | compiling the hook, RSA helper, and stack-realignment shim |
 | `python` | the WON emulator and the desktop launcher |
@@ -256,7 +257,10 @@ the bundled Loki-era libraries in `runtime/compat-libs/`.
 | `T2LAUNCH_SERVER_RESTART=1` | Restart the dedicated server after a crash |
 | `T2LAUNCH_SOFTWARE_GL=1` | Use software GL instead of the hardware driver |
 | `T2LAUNCH_USE_PADSP=0` | Run the game with no sound layer at all |
-| `T2LAUNCH_AUDIO_BACKEND` | `builtin` (default, `t2_oss.so`) or `padsp` (the legacy libpulsedsp shim) |
+| `T2LAUNCH_AUDIO_BACKEND` | `builtin` (default, `t2_oss.so`), `padsp` (the legacy libpulsedsp shim), or `openal` (OpenAL Soft through `t2_openal.so`) |
+| `T2LAUNCH_OPENAL_DEVICE` | With `openal`: OpenAL Soft device name to open instead of the default |
+| `T2LAUNCH_OPENAL_FREQUENCY` | With `openal`: force the mixing rate in Hz (default: the device's own) |
+| `T2LAUNCH_OPENAL_TRACE=1` | With `openal`: log device setup and music streaming |
 | `T2LAUNCH_AUDIO_OUTPUT` / `T2LAUNCH_AUDIO_INPUT` | PulseAudio/PipeWire sink / source name (`pactl list short sinks`); blank = default |
 | `T2LAUNCH_MIC_GAIN` | Linear microphone gain, 0 to 8 (default 1) |
 | `T2LAUNCH_MIC_GATE` | Microphone noise gate threshold, 0 to 50 percent of full scale (default 0 = off) |
@@ -295,6 +299,28 @@ once and is remembered in the game's prefs (`$pref::T2Launch::AudioOutput` /
 `AudioInput`, which override the launcher's choice).
 Voice on the wire is still the game's GSM codec. `T2LAUNCH_AUDIO_BACKEND=padsp`
 restores the old shim.
+
+`T2LAUNCH_AUDIO_BACKEND=openal` (Audio > Sound output layer > openal) replaces
+Loki's OpenAL with the system's OpenAL Soft, which mixes in floating point,
+resamples properly, and talks to PipeWire/PulseAudio itself. Install the 32-bit
+package (`lib32-openal`, `libopenal1:i386`, or `openal-soft.i686`); without it
+the launcher prints a note and keeps Loki. The game folder is not touched:
+`t2_realign.so` sends the client's `dlopen("./libopenal.so.0")` to
+`t2_openal.so`, which accepts the Loki calls Tribes 2 makes and forwards them:
+
+- The Loki device string `'( (sampling-rate 22050 ))` and context attributes
+  are replaced by the default device at its own rate.
+- `AL_GAIN_LINEAR_LOKI` becomes `AL_GAIN`. OpenAL Soft applies gain to 2D
+  sources, so the volume sliders work without the Loki volume fix (which stays
+  off for any library that is not Loki's).
+- Music, which Loki pulled from the game's MP3 decoder with
+  `alBufferDataWithCallback_LOKI`, is streamed through a short buffer queue.
+- Voice capture (`alCapture*_EXT`) uses OpenAL Soft's capture device.
+
+The output and microphone device and microphone gain options apply; the noise
+gate and the in-game device lists are `t2_oss.so` features, so device changes
+need a relaunch. Reverb was never active (the client only binds the IASIG
+functions when Loki advertises them, which it does not).
 
 The game renders text from the font caches in `base.vl2` and, for other sizes,
 from the TrueType files in your install's `base/fonts/` (the Loki release ships
@@ -1213,7 +1239,8 @@ t2launch/
 │   └── compat-libs/           # Loki-era compatibility libraries
 ├── games/tribes2/             # Built t2_hook.so, rsa_helper, t2_realign.so
 ├── t2_hook.c                  # LD_PRELOAD hook and runtime game patches
-├── t2_realign.c               # LD_AUDIT stack-realignment and OpenAL shim
+├── t2_realign.c               # LD_AUDIT stack-realignment, Loki volume fix, OpenAL redirect
+├── t2_openal.c                # Loki OpenAL interface on OpenAL Soft (audio.backend=openal)
 ├── rsa_helper.c               # GMP-backed RSA helper
 ├── wonemu.py                  # WON directory/auth/DBProxy/IRC/master emulator
 ├── woncrypto.py               # WON wire-format crypto

@@ -164,6 +164,36 @@ class NativeReviewTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("OK", result.stdout)
 
+    def test_openal_shim_runs_loki_calls_on_openal_soft(self):
+        soft = [path for path in ("/usr/lib32/libopenal.so.1", "/usr/lib/i386-linux-gnu/libopenal.so.1",
+                                  "/usr/lib/libopenal.so.1") if Path(path).exists()]
+        if not soft:
+            self.skipTest("32-bit OpenAL Soft is required")
+        repo = Path(__file__).resolve().parent.parent
+        shim = self.directory / "t2_openal.so"
+        audit = self.directory / "t2_realign.so"
+        for source, library, extra in (("t2_openal.c", shim, ["-std=gnu99", "-fvisibility=hidden"]),
+                                       ("t2_realign.c", audit, ["-std=c99"])):
+            build = subprocess.run([self.compiler, "-m32", "-O2", "-mstackrealign", *extra, "-shared", "-fPIC",
+                                    str(repo / source), "-o", str(library), "-pthread", "-ldl"],
+                                   env=self.environment, text=True, capture_output=True, timeout=60)
+            self.assertEqual(build.returncode, 0, build.stderr)
+        fixture = Path(__file__).resolve().with_name("openal_shim_test.c")
+        output = self.directory / "openal_shim_test"
+        build = subprocess.run([self.compiler, "-m32", "-O2", "-std=gnu99", str(fixture), "-o", str(output),
+                                "-ldl", "-lm"], env=self.environment, text=True, capture_output=True, timeout=60)
+        self.assertEqual(build.returncode, 0, build.stderr)
+        # Load it as the game does: dlopen("./libopenal.so.0") from a game folder
+        # that has no such file, redirected by t2_realign.
+        game = self.directory / "openal_game"
+        game.mkdir(exist_ok=True)
+        environment = dict(self.environment, ALSOFT_DRIVERS="null", LD_AUDIT=str(audit),
+                           T2LAUNCH_OPENAL_SHIM=str(shim))
+        result = subprocess.run([str(output), "./libopenal.so.0"], cwd=game, env=environment, text=True,
+                                capture_output=True, timeout=60, preexec_fn=self.limit_core_dumps)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS openal_shim_test", result.stdout)
+
     def build_fx_library(self):
         """Build t2_fx.so once per run (it takes about 20 s); skip when no 32-bit C++ toolchain."""
         cached = getattr(type(self), "_fx_library", None)
