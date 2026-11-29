@@ -1125,6 +1125,15 @@ options bring the parts of it that fit the Linux client:
   crosshair are drawn at full resolution and are not sharpened twice. Frames
   with no 3D scene (menus, loading screens) are drawn at full resolution from
   the start. ReShade effects then apply to the scene only.
+- **Live render settings** (console). `t2launch_renderResolution(150)`,
+  `t2launch_upscaler("fsr")`, `t2launch_hudFullRes(0)`, `t2launch_sharpen(0.5)`
+  and `t2launch_msaa(4)` change those options for the rest of the session; the
+  render target is rebuilt before the next frame, so you can compare without
+  restarting. With no argument each returns the current value, and
+  `t2launch_renderStatus()` reports what is drawing (game size, drawn size,
+  scaler, HUD, MSAA). The launcher's Video options stay the saved defaults. The
+  fullscreen size (`video.render_scale`) is decided when the mode is set, so it
+  is not among them.
 - **Anisotropic filtering** (`video.anisotropy`, off/2/4/8/16). Whenever the
   game sets a mipmapped min filter, the hook also sets
   `GL_TEXTURE_MAX_ANISOTROPY_EXT`, capped to the driver's maximum (logged at

@@ -126,6 +126,15 @@ int main(void) {
     /* An upscaled frame splits; a downsampled one never does (decided in rt_setup). */
     assert(render_filter(1280, 720, 1920, 1080, 1) == RT_FILTER_FSR);
 
+    /* Console values are checked before they are stored. */
+    assert(render_setting_valid("video.render_resolution", "150"));
+    assert(!render_setting_valid("video.render_resolution", "250"));
+    assert(!render_setting_valid("video.render_resolution", "1.5"));
+    assert(render_setting_valid("video.upscaler", "fsr") && !render_setting_valid("video.upscaler", "dlss"));
+    assert(render_setting_valid("video.hud_full_res", "0") && !render_setting_valid("video.hud_full_res", "yes"));
+    assert(render_setting_valid("video.sharpen", "0.4") && !render_setting_valid("video.sharpen", "2"));
+    assert(render_setting_valid("video.msaa", "4") && !render_setting_valid("video.msaa", "3"));
+
     /* Off: everything passes straight through. */
     memset(&rt, 0, sizeof rt);
     gl_viewport_rt(5, 6, 7, 8);
@@ -135,6 +144,6 @@ int main(void) {
     gl_line_width_rt(1.0f);
     assert(fake_line_width == 1.0f);
 
-    puts("render resolution sizes, scaler choice, viewport/scissor wrappers and HUD target switch passed");
+    puts("render resolution sizes, scaler choice, viewport/scissor wrappers, HUD target switch and console values passed");
     return 0;
 }

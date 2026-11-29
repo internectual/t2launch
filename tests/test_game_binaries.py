@@ -146,7 +146,7 @@ class NativeReviewTests(unittest.TestCase):
 
     def test_render_resolution_sizes_and_coordinate_wrappers(self):
         self.run_fixture("render_resolution_test.c",
-                         "render resolution sizes, scaler choice, viewport/scissor wrappers and HUD target switch passed")
+                         "render resolution sizes, scaler choice, viewport/scissor wrappers, HUD target switch and console values passed")
 
     def test_oss_shim_plays_and_records_through_pulseaudio(self):
         if subprocess.run(["pactl", "info"], capture_output=True).returncode:

@@ -6029,9 +6029,14 @@ static unsigned rt_depth_read_source(void);
 #include "t2_reshade.h"
 
 /* video.sharpen: 0 (off) to 1 (strongest). */
+/* Bumped when a console command changes a video option, so the cached values below are read again. */
+static int render_options_epoch;
+
 static float post_sharpness(void) {
     static float sharpness = -1.0f;
-    if (sharpness < 0.0f) {
+    static int seen = -1;
+    if (seen != render_options_epoch) {
+        seen = render_options_epoch;
         const char *value = hook_option_str("video.sharpen");
         sharpness = value ? (float)atof(value) : 0.0f;
         if (!(sharpness > 0.0f)) sharpness = 0.0f;
@@ -6301,8 +6306,9 @@ static int render_scale_mode(void) {
 
 /* video.render_resolution: a percentage of the game's resolution, 50 to 200. */
 static int render_resolution_percent(void) {
-    static int percent = -1;
-    if (percent < 0) {
+    static int percent = -1, seen = -1;
+    if (seen != render_options_epoch) {
+        seen = render_options_epoch;
         const char *value = hook_option_str("video.render_resolution");
         percent = value && *value ? atoi(value) : 100;
         if (percent <= 0) percent = 100;
@@ -6314,8 +6320,9 @@ static int render_resolution_percent(void) {
 
 /* video.upscaler: 1 for FSR 1, 0 for bilinear. */
 static int upscaler_fsr(void) {
-    static int fsr = -1;
-    if (fsr < 0) {
+    static int fsr = -1, seen = -1;
+    if (seen != render_options_epoch) {
+        seen = render_options_epoch;
         const char *value = hook_option_str("video.upscaler");
         fsr = value && strcmp(value, "fsr") == 0;
     }
@@ -6324,15 +6331,19 @@ static int upscaler_fsr(void) {
 
 /* video.hud_full_res: draw the HUD after an upscaled scene at full resolution. */
 static int hud_full_res(void) {
-    static int on = -1;
-    if (on < 0) on = hook_option_bool("video.hud_full_res");
+    static int on = -1, seen = -1;
+    if (seen != render_options_epoch) {
+        seen = render_options_epoch;
+        on = hook_option_bool("video.hud_full_res");
+    }
     return on;
 }
 
 /* video.msaa: 0 or a sample count. */
 static int msaa_samples(void) {
-    static int samples = -1;
-    if (samples < 0) {
+    static int samples = -1, seen = -1;
+    if (seen != render_options_epoch) {
+        seen = render_options_epoch;
         const char *value = hook_option_str("video.msaa");
         samples = value ? atoi(value) : 0;
         if (samples < 2) samples = 0;
@@ -6935,6 +6946,20 @@ static void rt_present(void) {
 
 #include "t2_textures.h"
 
+/* The last video mode, for rebuilding the render target after a console command. */
+static struct { int valid, game_w, game_h, real_w, real_h, scale_mode; } rt_mode;
+static volatile int rt_rebuild_pending;
+
+/* Between frames on the game thread: replace the render target with one for the
+   current options (or none). */
+static void rt_rebuild(void) {
+    rt_rebuild_pending = 0;
+    rt_teardown();
+    if (rt_mode.valid && render_target_wanted())
+        rt_setup(rt_mode.game_w, rt_mode.game_h, rt_mode.real_w, rt_mode.real_h, rt_mode.scale_mode,
+                 msaa_samples());
+}
+
 /* After the swap: the next frame starts on the scene target when this one
    had a 3D scene to split, otherwise (menus) on the full-resolution HUD target. */
 static void rt_begin_frame(void) {
@@ -7107,7 +7132,9 @@ static void gl_copy_tex_image_rt(unsigned target, int level, unsigned format, in
 
 /* A wrapper for one of those entry points, or NULL to keep the original. */
 static void *render_target_proc(const char *proc, void *address) {
-    if (!address || !render_target_wanted()) return NULL;
+    /* Always wrapped (they pass straight through without a render target), so the
+       t2launch_render* console commands can start one mid-session. */
+    if (!address) return NULL;
 #define RT_WRAP(name, real, wrapper) \
     if (strcmp(proc, name) == 0) { \
         *(void **)&real = address; \
@@ -7117,9 +7144,8 @@ static void *render_target_proc(const char *proc, void *address) {
     RT_WRAP("glReadBuffer", real_gl_read_buffer, gl_read_buffer_rt);
     RT_WRAP("glReadPixels", real_gl_read_pixels, gl_read_pixels_rt);
     RT_WRAP("glCopyTexSubImage2D", real_gl_copy_tex_sub_image, gl_copy_tex_sub_image_rt);
-    if (render_resolution_percent() != 100 || (render_scale_mode() && hud_full_res())) {
-        /* coordinates only change with a resized target or a full-resolution HUD */
-        if (hud_full_res() && (strcmp(proc, "glFrustum") == 0 || strcmp(proc, "glClear") == 0)) {
+    {
+        if (strcmp(proc, "glFrustum") == 0 || strcmp(proc, "glClear") == 0) {
             void *next = reshade_gl_proc(proc, address);  /* ReShade's wrapper runs inside this one */
             if (proc[2] == 'F') {
                 *(void **)&real_gl_frustum = next ? next : address;
@@ -9314,7 +9340,8 @@ void SDL_GL_SwapBuffers(void) {
         hud_demo_compass_draw();
     }
     real_sdl_gl_swap_buffers();
-    if (on_game_thread && rt.active) rt_begin_frame();
+    if (on_game_thread && rt_rebuild_pending) rt_rebuild();
+    else if (on_game_thread && rt.active) rt_begin_frame();
     cap_frame_rate();
     if (!sdl_gl_swap_hook_reported) {
         sdl_gl_swap_hook_reported = 1;
@@ -9768,6 +9795,11 @@ void *SDL_SetVideoMode(int width, int height, int bpp, uint32_t flags) {
         if (gl_rt.state > 0) gl_rt.state = 0;
         reshade_context_lost();
         sky_views_context_lost();
+        rt_mode.valid = (flags & SDL_OPENGL_FLAG) != 0;
+        rt_mode.game_w = width; rt_mode.game_h = height;
+        rt_mode.real_w = real_w; rt_mode.real_h = real_h;
+        rt_mode.scale_mode = scale;
+        rt_rebuild_pending = 0;
         if ((flags & SDL_OPENGL_FLAG) && render_target_wanted())
             rt_setup(width, height, real_w, real_h, scale, msaa_samples());
     }
@@ -11088,6 +11120,80 @@ static const char *crc_refresh_cb(void *obj, S32 argc, const char **argv) {
     return "ok";
 }
 
+/* ── Live render settings (console) ─────────────────────────────────────
+ * t2launch_renderResolution([percent]), t2launch_upscaler([bilinear|fsr]),
+ * t2launch_hudFullRes([0|1]), t2launch_sharpen([0..1]), t2launch_msaa([0|2|4|8|16])
+ * and t2launch_renderStatus(). With no argument each reports the value; with
+ * one it stores it for this session and rebuilds the render target before the
+ * next frame. The launcher's Video options stay the saved defaults. */
+static int render_setting_valid(const char *key, const char *value) {
+    char *end = NULL;
+    if (!value || !*value) return 0;
+    if (strcmp(key, "video.upscaler") == 0) return strcmp(value, "bilinear") == 0 || strcmp(value, "fsr") == 0;
+    if (strcmp(key, "video.hud_full_res") == 0) return strcmp(value, "0") == 0 || strcmp(value, "1") == 0;
+    if (strcmp(key, "video.sharpen") == 0) {
+        double number = strtod(value, &end);
+        return *end == 0 && number >= 0.0 && number <= 1.0;
+    }
+    long number = strtol(value, &end, 10);
+    if (*end) return 0;
+    if (strcmp(key, "video.render_resolution") == 0) return number >= 50 && number <= 200;
+    return number == 0 || number == 2 || number == 4 || number == 8 || number == 16;  /* video.msaa */
+}
+
+static const char *render_setting_cb(const char *key, S32 argc, const char **argv) {
+    static char result[160];
+    if (target->dedicated) return "client only";
+    if (argc == 2) {
+        if (!render_setting_valid(key, argv[1])) {
+            snprintf(result, sizeof result, "invalid value for %s", key);
+            return result;
+        }
+        store_hook_option(key, argv[1]);
+        render_options_epoch++;
+        rt_rebuild_pending = 1;
+        fprintf(stderr, "[t2_hook] %s = %s for this session\n", key, argv[1]);
+    }
+    const char *value = hook_option_str(key);
+    snprintf(result, sizeof result, "%s", value ? value : "");
+    return result;
+}
+
+static const char *render_resolution_cb(void *obj, S32 argc, const char **argv) {
+    (void)obj;
+    return render_setting_cb("video.render_resolution", argc, argv);
+}
+static const char *upscaler_cb(void *obj, S32 argc, const char **argv) {
+    (void)obj;
+    return render_setting_cb("video.upscaler", argc, argv);
+}
+static const char *hud_full_res_cb(void *obj, S32 argc, const char **argv) {
+    (void)obj;
+    return render_setting_cb("video.hud_full_res", argc, argv);
+}
+static const char *sharpen_cb(void *obj, S32 argc, const char **argv) {
+    (void)obj;
+    return render_setting_cb("video.sharpen", argc, argv);
+}
+static const char *msaa_cb(void *obj, S32 argc, const char **argv) {
+    (void)obj;
+    return render_setting_cb("video.msaa", argc, argv);
+}
+
+/* What is drawing now, e.g. "1280x720 game, 853x480 drawn, FSR 1 into 1280x720, HUD full, MSAA 0". */
+static const char *render_status_cb(void *obj, S32 argc, const char **argv) {
+    static char result[200];
+    (void)obj; (void)argc; (void)argv;
+    if (!rt.active) {
+        snprintf(result, sizeof result, "no render target%s", rt_rebuild_pending ? " (rebuilding next frame)" : "");
+        return result;
+    }
+    snprintf(result, sizeof result, "%dx%d game, %dx%d drawn, %s into %dx%d, HUD %s, MSAA %d%s", rt.game_w,
+             rt.game_h, rt.int_w, rt.int_h, rt_filter_names[rt.filter], rt.rect.w, rt.rect.h,
+             rt.hud_split ? "full" : "scaled", rt.samples, rt_rebuild_pending ? " (rebuilding next frame)" : "");
+    return result;
+}
+
 static const char *hook_option_cb(void *obj, S32 argc, const char **argv) {
     (void)obj;
     if (argc < 2 || !argv[1]) return "";
@@ -11726,6 +11832,20 @@ static int register_hook_commands(void) {
         return 1;
     }
     Con__addMethodS(NULL, "hook_test", hook_test_cb, "hook_test - test command", 1, 1);
+    if (!target->dedicated) {
+        Con__addMethodS(NULL, "t2launch_renderResolution", render_resolution_cb,
+            "t2launch_renderResolution([50-200]) - render resolution percent for this session", 1, 2);
+        Con__addMethodS(NULL, "t2launch_upscaler", upscaler_cb,
+            "t2launch_upscaler([bilinear|fsr]) - upscaler for this session", 1, 2);
+        Con__addMethodS(NULL, "t2launch_hudFullRes", hud_full_res_cb,
+            "t2launch_hudFullRes([0|1]) - full-resolution HUD when upscaling, for this session", 1, 2);
+        Con__addMethodS(NULL, "t2launch_sharpen", sharpen_cb,
+            "t2launch_sharpen([0-1]) - sharpening (RCAS strength with fsr) for this session", 1, 2);
+        Con__addMethodS(NULL, "t2launch_msaa", msaa_cb,
+            "t2launch_msaa([0|2|4|8|16]) - MSAA samples for this session", 1, 2);
+        Con__addMethodS(NULL, "t2launch_renderStatus", render_status_cb,
+            "t2launch_renderStatus() - what the render target is drawing", 1, 1);
+    }
     Con__addMethodS(NULL, "hook_option", hook_option_cb,
         "hook_option <key> - value of a T2Launch hook option", 2, 2);
     if (target->dedicated)
