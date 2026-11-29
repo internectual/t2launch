@@ -317,10 +317,13 @@ the launcher prints a note and keeps Loki. The game folder is not touched:
   `alBufferDataWithCallback_LOKI`, is streamed through a short buffer queue.
 - Voice capture (`alCapture*_EXT`) uses OpenAL Soft's capture device.
 
-The output and microphone device and microphone gain options apply; the noise
-gate and the in-game device lists are `t2_oss.so` features, so device changes
-need a relaunch. Reverb was never active (the client only binds the IASIG
-functions when Loki advertises them, which it does not).
+The output and microphone device, microphone gain and noise gate options
+apply, and so do the in-game **Output** and **Microphone Device** lists:
+OpenAL Soft is started on its PulseAudio backend (PipeWire serves it too;
+set `ALSOFT_DRIVERS` to choose another), and a change moves the running output
+with `ALC_SOFT_reopen_device` (OpenAL Soft 1.23 or later) and reopens the
+microphone. Reverb was never active (the client only binds the IASIG functions
+when Loki advertises them, which it does not).
 
 The game renders text from the font caches in `base.vl2` and, for other sizes,
 from the TrueType files in your install's `base/fonts/` (the Loki release ships

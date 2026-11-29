@@ -23,7 +23,13 @@
  *    through alSourceQueueBuffers.
  *  - alBufferi_LOKI sets a buffer's channels or rate for that callback.
  *  - Voice: alCapture*_EXT run on alcCaptureOpenDevice, with
- *    T2LAUNCH_AUDIO_INPUT / T2LAUNCH_MIC_GAIN.
+ *    T2LAUNCH_AUDIO_INPUT, T2LAUNCH_MIC_GAIN and T2LAUNCH_MIC_GATE (the same
+ *    noise gate as t2_oss.so).
+ *  - Devices: OpenAL Soft is asked for its PulseAudio backend first
+ *    (ALSOFT_DRIVERS, unless already set), so T2LAUNCH_AUDIO_OUTPUT / _INPUT
+ *    sink and source names apply through PULSE_SINK / PULSE_SOURCE. The
+ *    hook's in-game device lists call t2_openal_reopen(), which moves the
+ *    output with ALC_SOFT_reopen_device and reopens the microphone.
  *  - alcGetError and alcGetCurrentContext take no device in Loki's ALC.
  *  - alHint, alBufferAppendData, alcUpdateContext, alcGetErrorString and the
  *    ALUT calls are bound but never called by the client; they are safe stubs
@@ -165,7 +171,9 @@ static int trace;
     X(void, alcCaptureStart, (ALCdevice *)) \
     X(void, alcCaptureStop, (ALCdevice *)) \
     X(void, alcCaptureSamples, (ALCdevice *, ALCvoid_t *, ALCsizei)) \
-    X(void, alcGetIntegerv, (ALCdevice *, ALCenum, ALCsizei, ALCint *))
+    X(void, alcGetIntegerv, (ALCdevice *, ALCenum, ALCsizei, ALCint *)) \
+    X(void *, alcGetProcAddress, (ALCdevice *, const ALCchar *)) \
+    X(ALCboolean, alcIsExtensionPresent, (ALCdevice *, const ALCchar *))
 
 typedef unsigned int ALCuint_t;
 typedef void ALCvoid_t;
@@ -188,21 +196,27 @@ static const char *env_text(const char *name) {
 }
 
 /* T2LAUNCH_AUDIO_OUTPUT / _INPUT hold PulseAudio sink and source names (the
-   launcher lists them with pactl). OpenAL Soft's PulseAudio backend opens the
-   default device, which libpulse takes from PULSE_SINK / PULSE_SOURCE. */
-static void route_devices(void) {
-    const char *output = env_text("T2LAUNCH_AUDIO_OUTPUT");
-    const char *input = env_text("T2LAUNCH_AUDIO_INPUT");
-    if (output && strcmp(output, "*") != 0) setenv("PULSE_SINK", output, 0);
-    if (input && strcmp(input, "*") != 0) setenv("PULSE_SOURCE", input, 0);
-    if (((output && strcmp(output, "*") != 0) || (input && strcmp(input, "*") != 0)) &&
-        !getenv("ALSOFT_DRIVERS"))
-        setenv("ALSOFT_DRIVERS", "pulse,", 1);
+   launcher and the in-game lists take them from pactl). OpenAL Soft's
+   PulseAudio backend opens the default device, which libpulse takes from
+   PULSE_SINK / PULSE_SOURCE when it connects, so set those before each open.
+   "*" or blank means the server's default. */
+static void route_device(const char *setting, const char *pulse, int overwrite) {
+    const char *value = env_text(setting);
+    if (value && strcmp(value, "*") != 0) setenv(pulse, value, overwrite);
+    else if (overwrite) unsetenv(pulse);
+}
+
+static void route_devices(int overwrite) {
+    route_device("T2LAUNCH_AUDIO_OUTPUT", "PULSE_SINK", overwrite);
+    route_device("T2LAUNCH_AUDIO_INPUT", "PULSE_SOURCE", overwrite);
 }
 
 __attribute__((constructor)) static void load_soft(void) {
     trace = env_on("T2LAUNCH_OPENAL_TRACE");
-    route_devices();
+    /* Prefer the PulseAudio backend (PipeWire serves it too) so device names
+       route; the trailing comma lets OpenAL Soft fall back to the others. */
+    setenv("ALSOFT_DRIVERS", "pulse,", 0);
+    route_devices(0);
     const char *path = env_text("T2LAUNCH_OPENAL_LIBRARY");
     void *library = dlopen(path ? path : "libopenal.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!library) {
@@ -764,43 +778,90 @@ EXPORT void alGetBufferi(ALuint id, ALenum param, ALint *value) {
 
 static ALCdevice *capture_device;
 static ALenum capture_format;
-static float mic_gain = 1.0f;
+static ALuint capture_rate;
+static ALCsizei capture_frames;
+static int capture_running;
+static pthread_mutex_t capture_lock = PTHREAD_MUTEX_INITIALIZER;
+static float mic_gain = 1.0f, mic_gate = 0.0f;
 
-EXPORT ALboolean alCaptureInit_EXT(ALenum format, ALuint rate, ALsizei bytes) {
+/* t2_oss.so's noise gate: a peak envelope follower with a hold time and
+   smoothed gain changes, so speech is not clipped and the gate does not click. */
+static struct { float envelope, level; int hold; } gate;
+
+static void gate_apply(void *data, int count, int s16, float rate) {
+    if (mic_gate <= 0.0f) return;
+    int hold_samples = (int)(rate * 0.25f);           /* stay open 250 ms after speech */
+    float decay = 1.0f - 1.0f / (rate * 0.02f);       /* envelope falls over ~20 ms */
+    float up = 1.0f / (rate * 0.005f);                /* open in ~5 ms */
+    float down = 1.0f / (rate * 0.04f);               /* close in ~40 ms */
+    short *samples = data;
+    unsigned char *bytes = data;
+    for (int i = 0; i < count; i++) {
+        float value = s16 ? samples[i] / 32768.0f : ((int)bytes[i] - 128) / 128.0f;
+        float magnitude = value < 0.0f ? -value : value;
+        gate.envelope = magnitude > gate.envelope ? magnitude : gate.envelope * decay;
+        if (gate.envelope >= mic_gate) gate.hold = hold_samples;
+        else if (gate.hold > 0) gate.hold--;
+        float target = gate.hold > 0 ? 1.0f : 0.0f;
+        if (gate.level < target) { gate.level += up; if (gate.level > target) gate.level = target; }
+        else if (gate.level > target) { gate.level -= down; if (gate.level < target) gate.level = target; }
+        value *= gate.level;
+        if (s16) samples[i] = (short)(value * 32767.0f);
+        else bytes[i] = (unsigned char)(value * 127.0f + 128.5f);
+    }
+}
+
+static void read_mic_settings(void) {
+    const char *gain = env_text("T2LAUNCH_MIC_GAIN");
+    mic_gain = gain ? (float)atof(gain) : 1.0f;
+    if (mic_gain < 0.0f) mic_gain = 0.0f;
+    if (mic_gain > 8.0f) mic_gain = 8.0f;
+    const char *threshold = env_text("T2LAUNCH_MIC_GATE");
+    float percent = threshold ? (float)atof(threshold) : 0.0f;
+    mic_gate = percent <= 0.0f ? 0.0f : (percent > 50.0f ? 50.0f : percent) / 100.0f;
+}
+
+static ALboolean alCaptureInit_EXT_locked(ALenum format, ALuint rate, ALsizei bytes) {
     if (!soft_ready) return AL_FALSE;
     if (capture_device) { soft.alcCaptureCloseDevice(capture_device); capture_device = NULL; }
     int frame = format == AL_FORMAT_STEREO16 ? 4 : format == AL_FORMAT_MONO8 ? 1 : format == AL_FORMAT_STEREO8 ? 2 : 2;
     /* Keep about a second so a slow frame does not drop speech. */
     ALCsizei frames = bytes / frame;
     if (frames < (ALCsizei)rate) frames = (ALCsizei)rate;
-    const char *gain = env_text("T2LAUNCH_MIC_GAIN");
-    if (gain) { mic_gain = (float)atof(gain); if (mic_gain < 0.0f) mic_gain = 0.0f; if (mic_gain > 8.0f) mic_gain = 8.0f; }
+    read_mic_settings();
+    memset(&gate, 0, sizeof(gate));
     capture_device = soft.alcCaptureOpenDevice(NULL, rate, format, frames);
     capture_format = format;
+    capture_rate = rate;
+    capture_frames = frames;
+    capture_running = 0;
     TRACE("alCaptureInit_EXT(0x%x, %u Hz) -> %s\n", format, rate, capture_device ? "ok" : "failed");
     return capture_device ? AL_TRUE : AL_FALSE;
 }
 
-EXPORT ALboolean alCaptureDestroy_EXT(void) {
+static ALboolean alCaptureDestroy_EXT_locked(void) {
     if (soft_ready && capture_device) soft.alcCaptureCloseDevice(capture_device);
     capture_device = NULL;
+    capture_running = 0;
     return AL_TRUE;
 }
 
-EXPORT ALboolean alCaptureStart_EXT(void) {
+static ALboolean alCaptureStart_EXT_locked(void) {
     if (!soft_ready || !capture_device) return AL_FALSE;
     soft.alcCaptureStart(capture_device);
+    capture_running = 1;
     return AL_TRUE;
 }
 
-EXPORT ALboolean alCaptureStop_EXT(void) {
+static ALboolean alCaptureStop_EXT_locked(void) {
     if (!soft_ready || !capture_device) return AL_FALSE;
     soft.alcCaptureStop(capture_device);
+    capture_running = 0;
     return AL_TRUE;
 }
 
 /* Copies what has been recorded, up to `bytes`, and returns the byte count. */
-EXPORT ALsizei alCaptureGetData_EXT(ALvoid *data, ALsizei bytes, ALenum format, ALuint rate) {
+static ALsizei alCaptureGetData_EXT_locked(ALvoid *data, ALsizei bytes, ALenum format, ALuint rate) {
     (void)format; (void)rate;
     if (!soft_ready || !capture_device || !data || bytes <= 0) return 0;
     int frame = capture_format == AL_FORMAT_STEREO16 ? 4 : capture_format == AL_FORMAT_MONO8 ? 1
@@ -818,7 +879,74 @@ EXPORT ALsizei alCaptureGetData_EXT(ALvoid *data, ALsizei bytes, ALenum format, 
             samples[i] = (short)(v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : v);
         }
     }
+    int s16 = capture_format == AL_FORMAT_MONO16 || capture_format == AL_FORMAT_STEREO16;
+    int channels = capture_format == AL_FORMAT_STEREO16 || capture_format == AL_FORMAT_STEREO8 ? 2 : 1;
+    gate_apply(data, frames * channels, s16, (float)capture_rate * (float)channels);
     return frames * frame;
+}
+
+EXPORT ALboolean alCaptureInit_EXT(ALenum format, ALuint rate, ALsizei bytes) {
+    pthread_mutex_lock(&capture_lock);
+    ALboolean result = alCaptureInit_EXT_locked(format, rate, bytes);
+    pthread_mutex_unlock(&capture_lock);
+    return result;
+}
+
+EXPORT ALboolean alCaptureDestroy_EXT(void) {
+    pthread_mutex_lock(&capture_lock);
+    ALboolean result = alCaptureDestroy_EXT_locked();
+    pthread_mutex_unlock(&capture_lock);
+    return result;
+}
+
+EXPORT ALboolean alCaptureStart_EXT(void) {
+    pthread_mutex_lock(&capture_lock);
+    ALboolean result = alCaptureStart_EXT_locked();
+    pthread_mutex_unlock(&capture_lock);
+    return result;
+}
+
+EXPORT ALboolean alCaptureStop_EXT(void) {
+    pthread_mutex_lock(&capture_lock);
+    ALboolean result = alCaptureStop_EXT_locked();
+    pthread_mutex_unlock(&capture_lock);
+    return result;
+}
+
+EXPORT ALsizei alCaptureGetData_EXT(ALvoid *data, ALsizei bytes, ALenum format, ALuint rate) {
+    pthread_mutex_lock(&capture_lock);
+    ALsizei result = alCaptureGetData_EXT_locked(data, bytes, format, rate);
+    pthread_mutex_unlock(&capture_lock);
+    return result;
+}
+
+/* Called by t2_hook after the in-game Output or Microphone list changed
+   T2LAUNCH_AUDIO_OUTPUT / _INPUT: move the output to the new device and
+   reopen the microphone there. */
+typedef ALCboolean (*reopen_device_t)(ALCdevice *, const ALCchar *, const ALCint *);
+
+EXPORT void t2_openal_reopen(void) {
+    if (!soft_ready) return;
+    route_devices(1);
+    if (output_device && soft.alcIsExtensionPresent(output_device, "ALC_SOFT_reopen_device")) {
+        reopen_device_t reopen = (reopen_device_t)soft.alcGetProcAddress(output_device, "alcReopenDeviceSOFT");
+        const char *name = env_text("T2LAUNCH_OPENAL_DEVICE");
+        ALCint none[1] = {0};
+        ALCboolean moved = reopen ? reopen(output_device, name, none) : 0;
+        TRACE("output reopened: %s\n", moved ? "ok" : "failed");
+    } else if (output_device) {
+        fprintf(stderr, "[t2_openal] This OpenAL Soft cannot switch output devices while running (needs 1.23); "
+                        "the new output applies after a restart.\n");
+    }
+    pthread_mutex_lock(&capture_lock);
+    if (capture_device) {
+        soft.alcCaptureCloseDevice(capture_device);
+        read_mic_settings();
+        capture_device = soft.alcCaptureOpenDevice(NULL, capture_rate, capture_format, capture_frames);
+        if (capture_device && capture_running) soft.alcCaptureStart(capture_device);
+        TRACE("microphone reopened: %s\n", capture_device ? "ok" : "failed");
+    }
+    pthread_mutex_unlock(&capture_lock);
 }
 
 /* ── ALUT (bound by the client, never called) ─────────────────────────── */

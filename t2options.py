@@ -592,7 +592,7 @@ OPTIONS = (
            env="T2LAUNCH_MIC_GAIN", requires=(("audio.backend", ("builtin", "openal")),),
            help="Linear gain applied to the microphone before the game's voice encoder."),
     Option("audio.mic_gate", "Audio", "Microphone noise gate", "float", 0.0, minimum=0.0, maximum=50.0,
-           env="T2LAUNCH_MIC_GATE", requires=(("audio.backend", ("builtin",)),),
+           env="T2LAUNCH_MIC_GATE", requires=(("audio.backend", ("builtin", "openal")),),
            help="Mute the microphone while it stays below this percent of full scale (0 = off); "
                 "typical values are 2 to 8."),
     Option("audio.launch_reset", "Audio", "Reset audio at the launch screen", "bool", True,

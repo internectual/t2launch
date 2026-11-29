@@ -10248,8 +10248,10 @@ static const char *hook_get_audio_device_cb(void *obj, S32 argc, const char **ar
     return value ? value : "";
 }
 
-/* Switch the OSS shim's device while the game runs: set the environment value
-   its stream opener reads, then ask it to reopen its streams. */
+/* Switch the sound device while the game runs: set the environment value the
+   audio layer reads, then ask it to reopen. That layer is t2_oss.so, or with
+   audio.backend=openal the t2_openal.so shim the game loaded in place of Loki's
+   libopenal.so.0 (loaded locally, so it is found by its path). */
 static const char *hook_set_audio_device_cb(void *obj, S32 argc, const char **argv) {
     (void)obj;
     if (argc < 3 || !argv[1] || !argv[2]) return "invalid";
@@ -10261,6 +10263,14 @@ static const char *hook_set_audio_device_cb(void *obj, S32 argc, const char **ar
         if (!isalnum((unsigned char)argv[2][i]) && !strchr("._-:+@", argv[2][i])) return "invalid";
     setenv(output ? "T2LAUNCH_AUDIO_OUTPUT" : "T2LAUNCH_AUDIO_INPUT", argv[2], 1);
     void (*reopen)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "t2_oss_reopen");
+    const char *openal_shim = getenv("T2LAUNCH_OPENAL_SHIM");
+    if (!reopen && openal_shim && openal_shim[0]) {
+        void *shim = dlopen(openal_shim, RTLD_NOW | RTLD_NOLOAD);
+        if (shim) {
+            reopen = (void (*)(void))dlsym(shim, "t2_openal_reopen");
+            dlclose(shim);
+        }
+    }
     if (!reopen) return "no shim";
     reopen();
     fprintf(stderr, "[t2_hook] Audio %s device: %s\n", output ? "output" : "input", length ? argv[2] : "default");

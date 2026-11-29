@@ -131,6 +131,15 @@ int main(int argc, char **argv) {
     CHECK(value == 0x1012 /* AL_PLAYING */);
     /* 0.6 s of 22050 Hz stereo is ~26k values; the queue runs ahead a little. */
     CHECK(callback_values > 20000);
+    /* The in-game device lists switch the output while music plays. */
+    void (*reopen)(void) = (void (*)(void))dlsym(al, "t2_openal_reopen");
+    CHECK(reopen);
+    int before = callback_values;
+    reopen();
+    sleep_ms(400);
+    alGetSourceiv(sources[1], 0x1010, &value);
+    CHECK(value == 0x1012);
+    CHECK(callback_values > before + 10000);
     int calls = callback_calls;
     alSourceStop(sources[1]);
     alGetSourceiv(sources[1], 0x1010, &value);
