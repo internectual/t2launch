@@ -1046,7 +1046,8 @@ options bring the parts of it that fit the Linux client:
   another monitor).
 - **Sharpening** (`video.sharpen`, 0 = off, up to 1). AMD-style
   contrast-adaptive sharpening added to the gamma shader pass; useful with a
-  scaled fullscreen.
+  scaled fullscreen. With `video.upscaler` set to `fsr` it sets the strength of
+  FSR's RCAS pass instead.
 - **ReShade effects** (`video.reshade`, off; `video.reshade_preset`,
   `video.reshade_shaders`). Runs real ReShade `.fx` shaders and `.ini` presets on
   the finished frame. ReShade itself is a Windows DLL and cannot be loaded into
@@ -1096,6 +1097,26 @@ options bring the parts of it that fit the Linux client:
   multisampled framebuffer that is resolved each frame (window-system MSAA
   would break the copy-based gamma pass and the game's `glReadPixels`
   screenshots, which read a resolved copy instead).
+- **Render resolution** (`video.render_resolution`, 100; 50/67/75/125/150/200).
+  The game draws into the hook's framebuffer at this percentage of its own
+  resolution, without ReShade. The game keeps its own coordinates: the hook
+  scales `glViewport`, `glScissor`, `glLineWidth` and `glPointSize`, answers
+  viewport and scissor queries in the game's pixels, and serves
+  `glReadPixels`/`glCopyTex(Sub)Image2D` from a copy at the game's size, so
+  the HUD layout, mouse and screenshots are unchanged. Above 100 is
+  supersampling: at swap a tent-filtered downsample smooths every edge,
+  including alpha-tested trees, fences and grates that MSAA misses (200 costs
+  about 4x the GPU time; it combines with `video.msaa`). Below 100 the frame
+  is drawn smaller and upscaled with `video.upscaler`. ReShade effects run at
+  the internal resolution, before the scale, so their depth buffer matches.
+- **Upscaler** (`video.upscaler`, bilinear; `fsr`). How a frame smaller than
+  its place on screen is scaled up, from `video.render_scale` or a render
+  resolution below 100. `fsr` is AMD FidelityFX Super Resolution 1 ported to
+  GLSL in the hook: the edge-adaptive EASU upscale, then RCAS sharpening
+  (with the gamma pass) into the window. `video.sharpen` sets the RCAS
+  strength (0 keeps AMD's default of 0.2 stops; 1 is the strongest), in place
+  of the plain contrast-adaptive sharpening. The HUD is part of the frame, so
+  it is upscaled too and its text looks a little soft.
 - **Anisotropic filtering** (`video.anisotropy`, off/2/4/8/16). Whenever the
   game sets a mipmapped min filter, the hook also sets
   `GL_TEXTURE_MAX_ANISOTROPY_EXT`, capped to the driver's maximum (logged at

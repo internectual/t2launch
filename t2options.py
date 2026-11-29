@@ -274,6 +274,19 @@ OPTIONS = (
            hook=True, requires=(("launcher.load_hook", (True,)),),
            help="Contrast-adaptive sharpening in the post pass, 0 to 1. Useful with a scaled "
                 "fullscreen."),
+    Option("video.render_resolution", "Video", "Render resolution (% of the game's)", "choice", "100",
+           choices=("50", "67", "75", "100", "125", "150", "200"), hook=True,
+           requires=(("launcher.load_hook", (True,)),),
+           help="Draw the game at this percentage of its own resolution and scale the frame into the "
+                "window at each swap. Above 100 is supersampling: a filtered downsample smooths every "
+                "edge, including trees and fences that MSAA misses (200 costs about 4x the GPU time). "
+                "Below 100 renders fewer pixels and upscales with video.upscaler. The HUD keeps its "
+                "layout either way."),
+    Option("video.upscaler", "Video", "Upscaler", "choice", "bilinear", choices=("bilinear", "fsr"),
+           hook=True, requires=(("launcher.load_hook", (True,)),),
+           help="How a frame smaller than the screen is scaled up (video.render_scale fullscreen, or "
+                "video.render_resolution below 100): bilinear, or AMD FSR 1 (edge-adaptive upscale "
+                "plus RCAS sharpening, whose strength video.sharpen sets; 0 keeps AMD's default)."),
     Option("video.msaa", "Video", "Anti-aliasing (MSAA samples)", "choice", "0",
            choices=("0", "2", "4", "8"), hook=True, requires=(("launcher.load_hook", (True,)),),
            help="Draw the game into a multisampled framebuffer and resolve it at each frame, which "
@@ -648,7 +661,7 @@ OPTIONS = (
 # sound, server browser or account login.
 CLIENT_ONLY = frozenset((
     "hook.tribesnext", "hook.tribes_tab", "video.full_redraw", "video.fps_limit", "video.borderless",
-    "video.vsync", "video.gamma", "video.render_scale", "video.sharpen", "sky.layout", "sky.full_box", "sky.media", "sky.ffmpeg", "sky.stream_audio", "sky.stream_volume", "sky.stream_loop", "sky.stream_fps", "sky.ytdlp", "sky.youtube_height", "sky.face_size", "sky.video_width", "sky.sphere_width", "sky.terminal_width", "sky.terminal_height", "sky.terminal_font", "video.reshade", "video.reshade_preset", "video.reshade_shaders", "video.msaa", "video.anisotropy", "video.mipmaps", "texture.pack_dir", "texture.dump", "texture.dump_dir", "video.mangohud", "video.disable_locked_arrays", "video.software_gl",
+    "video.vsync", "video.gamma", "video.render_scale", "video.render_resolution", "video.upscaler", "video.sharpen", "sky.layout", "sky.full_box", "sky.media", "sky.ffmpeg", "sky.stream_audio", "sky.stream_volume", "sky.stream_loop", "sky.stream_fps", "sky.ytdlp", "sky.youtube_height", "sky.face_size", "sky.video_width", "sky.sphere_width", "sky.terminal_width", "sky.terminal_height", "sky.terminal_font", "video.reshade", "video.reshade_preset", "video.reshade_shaders", "video.msaa", "video.anisotropy", "video.mipmaps", "texture.pack_dir", "texture.dump", "texture.dump_dir", "video.mangohud", "video.disable_locked_arrays", "video.software_gl",
     "video.xrandr_modes", "browser.many_bots", "browser.web_links", "net.depot_downloads",
     "net.native_auth", "discord.presence", "discord.app_id", "audio.openal_volume_fix",
     "audio.backend", "audio.output_device", "audio.input_device", "audio.mic_gain", "audio.mic_gate",

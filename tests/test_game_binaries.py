@@ -144,6 +144,10 @@ class NativeReviewTests(unittest.TestCase):
         self.run_fixture("render_modifier_test.c",
                          "render modifier syntax, direct HUD names, glob, and persistent/dynamic field expansion passed")
 
+    def test_render_resolution_sizes_and_coordinate_wrappers(self):
+        self.run_fixture("render_resolution_test.c",
+                         "render resolution sizes, scaler choice and viewport/scissor wrappers passed")
+
     def test_oss_shim_plays_and_records_through_pulseaudio(self):
         if subprocess.run(["pactl", "info"], capture_output=True).returncode:
             self.skipTest("a PulseAudio-compatible server is required")

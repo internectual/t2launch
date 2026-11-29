@@ -180,6 +180,8 @@ static struct hook_option hook_options[] = {
     {"video.vsync", "1", NULL, 0, "", 0},
     {"video.gamma", "1", NULL, 0, "", 0},
     {"video.render_scale", "off", NULL, 0, "", 0},
+    {"video.render_resolution", "100", NULL, 0, "", 0},
+    {"video.upscaler", "bilinear", NULL, 0, "", 0},
     {"video.sharpen", "0.0", NULL, 0, "", 0},
     {"sky.layout", "", NULL, 0, "", 0},
     {"sky.full_box", "0", NULL, 0, "", 0},
@@ -6117,20 +6119,33 @@ static void apply_gamma_pass(void) {
     post_end();
 }
 
-/* ── Render target (video.render_scale, video.msaa) ──────────────────────
+/* ── Render target (video.render_scale, video.render_resolution, video.msaa) ──
  * The game never uses framebuffer objects, so it always draws to framebuffer
- * 0. With a render target the hook binds its own FBO in that place, at the
- * resolution the game asked for, and draws it into the real window at swap:
+ * 0. With a render target the hook binds its own FBO in that place and draws
+ * it into the real window at swap:
  * - video.render_scale: a fullscreen below the monitor's native size opens
  *   at the native size (which fills the panel, even on Wayland where a mode
  *   switch is impossible) while the game keeps rendering at its own
  *   resolution, scaled up to fit (keeping the aspect ratio) or stretched;
+ * - video.render_resolution: the FBO is a percentage of the game's
+ *   resolution (the internal size). The game keeps its own coordinates; the
+ *   hook scales glViewport/glScissor/glLineWidth/glPointSize on the way in,
+ *   unscales viewport and scissor queries on the way out, and serves reads
+ *   from a copy at the game's size. Above 100% the frame is downsampled with
+ *   a tent filter (supersampling); below, it is upscaled (video.upscaler);
+ * - video.upscaler: fsr replaces bilinear upscaling, from either source,
+ *   with AMD FidelityFX Super Resolution 1 (EASU, then RCAS sharpening);
  * - video.msaa: the FBO is multisampled and resolved at swap (window-system
  *   MSAA would break the copy-based gamma pass and the game's glReadPixels).
  * The game keeps its own size (it stores the size it asked SDL for), so only
- * glDrawBuffer/glReadBuffer, reads from a multisampled target and absolute
- * mouse positions need translating. */
+ * the calls above, glDrawBuffer/glReadBuffer, reads from a multisampled or
+ * resized target and absolute mouse positions need translating. */
 struct render_rect { int x, y, w, h; };  /* GL window coordinates, origin bottom-left */
+
+#define GL_VIEWPORT_ 0x0BA2
+#define GL_SCISSOR_BOX_ 0x0C10
+#define GL_MAX_TEXTURE_SIZE_ 0x0D33
+#define GL_MAX_RENDERBUFFER_SIZE_ 0x84E8
 
 /* Where a game_w x game_h frame goes in a real_w x real_h window: centred
    and as large as fits without changing the aspect ratio, or stretched. */
@@ -6155,6 +6170,35 @@ static void map_mouse_point(int *x, int *y, struct render_rect rect, int real_h,
     int gy = (int)((long long)(*y - top) * game_h / rect.h);
     *x = gx < 0 ? 0 : gx >= game_w ? game_w - 1 : gx;
     *y = gy < 0 ? 0 : gy >= game_h ? game_h - 1 : gy;
+}
+
+/* A game coordinate to the internal target's: edges map independently, so
+   rectangles that tile in game pixels still tile after scaling. */
+static int rt_scale_coord(int value, float scale) {
+    return (int)floorf((float)value * scale + 0.5f);
+}
+
+/* An x, y, width, height box from game pixels to internal pixels. */
+static void rt_scale_box(const int in[4], float sx, float sy, int out[4]) {
+    int x0 = rt_scale_coord(in[0], sx), y0 = rt_scale_coord(in[1], sy);
+    int x1 = rt_scale_coord(in[0] + in[2], sx), y1 = rt_scale_coord(in[1] + in[3], sy);
+    out[0] = x0; out[1] = y0; out[2] = x1 - x0; out[3] = y1 - y0;
+}
+
+/* The inverse, for viewport and scissor queries: the box the game last set
+   when it still maps to what GL holds (exact even when scaling down merges
+   game pixels), otherwise the nearest game box (after glPopAttrib). */
+static void rt_unscale_box(const int real[4], const int shadow[4], float sx, float sy, int out[4]) {
+    int forward[4];
+    rt_scale_box(shadow, sx, sy, forward);
+    if (memcmp(forward, real, sizeof(forward)) == 0) {
+        memcpy(out, shadow, sizeof(forward));
+        return;
+    }
+    int x0 = (int)floorf((float)real[0] / sx + 0.5f), y0 = (int)floorf((float)real[1] / sy + 0.5f);
+    int x1 = (int)floorf((float)(real[0] + real[2]) / sx + 0.5f);
+    int y1 = (int)floorf((float)(real[1] + real[3]) / sy + 0.5f);
+    out[0] = x0; out[1] = y0; out[2] = x1 - x0; out[3] = y1 - y0;
 }
 
 /* The window's colour buffers are not valid while an FBO is bound; the
@@ -6217,12 +6261,20 @@ static int resolve_gl_rt(void) {
     return 1;
 }
 
+/* How the internal frame reaches the window at swap. */
+enum { RT_FILTER_BILINEAR, RT_FILTER_DOWNSAMPLE, RT_FILTER_FSR };
+
 static struct {
-    int active, scaling, samples;
+    int active, scaling, samples, resized, filter;
     int game_w, game_h, real_w, real_h;
+    int int_w, int_h;                               /* the internal (drawn) size */
+    float sx, sy, line_scale;                       /* internal / game */
     struct render_rect rect;
+    int game_viewport[4], game_scissor[4];          /* what the game last set, in its pixels */
     unsigned fbo, color_texture, depth;             /* single-sampled, sampled at swap */
     unsigned ms_fbo, ms_color, ms_depth;            /* multisampled, what the game draws to */
+    unsigned read_fbo, read_texture;                /* the game's size, for its reads when resized */
+    unsigned scaled_fbo, scaled_texture;            /* the window rect's size, the scaler's output */
 } rt;
 
 /* video.render_scale: 0 off, 1 fit, 2 stretch. */
@@ -6233,6 +6285,29 @@ static int render_scale_mode(void) {
         mode = value && strcmp(value, "fit") == 0 ? 1 : value && strcmp(value, "stretch") == 0 ? 2 : 0;
     }
     return mode;
+}
+
+/* video.render_resolution: a percentage of the game's resolution, 50 to 200. */
+static int render_resolution_percent(void) {
+    static int percent = -1;
+    if (percent < 0) {
+        const char *value = hook_option_str("video.render_resolution");
+        percent = value && *value ? atoi(value) : 100;
+        if (percent <= 0) percent = 100;
+        if (percent < 50) percent = 50;
+        if (percent > 200) percent = 200;
+    }
+    return percent;
+}
+
+/* video.upscaler: 1 for FSR 1, 0 for bilinear. */
+static int upscaler_fsr(void) {
+    static int fsr = -1;
+    if (fsr < 0) {
+        const char *value = hook_option_str("video.upscaler");
+        fsr = value && strcmp(value, "fsr") == 0;
+    }
+    return fsr;
 }
 
 /* video.msaa: 0 or a sample count. */
@@ -6248,7 +6323,27 @@ static int msaa_samples(void) {
 }
 
 static int render_target_wanted(void) {
-    return render_scale_mode() || msaa_samples();
+    return render_scale_mode() || msaa_samples() || render_resolution_percent() != 100;
+}
+
+/* The internal size for a game resolution: the percentage, kept within what
+   the driver can allocate (both axes shrink together). */
+static void render_internal_size(int game_w, int game_h, int percent, int max_size, int *int_w, int *int_h) {
+    long long w = ((long long)game_w * percent + 50) / 100, h = ((long long)game_h * percent + 50) / 100;
+    if (max_size > 0 && (w > max_size || h > max_size)) {
+        long long longest = w > h ? w : h;
+        w = w * max_size / longest;
+        h = h * max_size / longest;
+    }
+    *int_w = w < 1 ? 1 : (int)w;
+    *int_h = h < 1 ? 1 : (int)h;
+}
+
+/* Which scaler draws an int_w x int_h frame into a rect_w x rect_h area. */
+static int render_filter(int int_w, int int_h, int rect_w, int rect_h, int fsr) {
+    if (rect_w < int_w || rect_h < int_h) return RT_FILTER_DOWNSAMPLE;
+    if ((rect_w > int_w || rect_h > int_h) && fsr) return RT_FILTER_FSR;
+    return RT_FILTER_BILINEAR;
 }
 
 /* The fullscreen display's largest mode: its native size. */
@@ -6272,6 +6367,184 @@ static int native_fullscreen_size(int *width, int *height) {
 
 static unsigned rt_draw_fbo(void) { return rt.samples ? rt.ms_fbo : rt.fbo; }
 
+/* ── Scalers: tent downsample, FSR 1 EASU and RCAS ──
+ * FSR 1 follows AMD FidelityFX Super Resolution 1.0 (ffx_fsr1.h, MIT
+ * licence, Copyright (c) 2021 Advanced Micro Devices, Inc.), ported to
+ * GLSL 1.10 with plain texture fetches. */
+static const char rt_downsample_shader[] =
+    "uniform sampler2D frame; uniform vec2 src_size; uniform vec2 ratio;\n"
+    "void main() {\n"
+    " vec2 center = gl_TexCoord[0].xy * src_size;\n"
+    " vec2 radius = max(ratio, vec2(1.0));\n"
+    " vec2 first = floor(center - radius + 0.5);\n"
+    " vec3 sum = vec3(0.0); float total = 0.0;\n"
+    " for (int j = 0; j < 9; j++) {\n"
+    "  float ty = first.y + float(j) + 0.5;\n"
+    "  if (ty - center.y >= radius.y) break;\n"
+    "  float wy = 1.0 - abs(ty - center.y) / radius.y;\n"
+    "  if (wy <= 0.0) continue;\n"
+    "  for (int i = 0; i < 9; i++) {\n"
+    "   float tx = first.x + float(i) + 0.5;\n"
+    "   if (tx - center.x >= radius.x) break;\n"
+    "   float wx = 1.0 - abs(tx - center.x) / radius.x;\n"
+    "   if (wx <= 0.0) continue;\n"
+    "   sum += texture2D(frame, vec2(tx, ty) / src_size).rgb * (wx * wy);\n"
+    "   total += wx * wy;\n"
+    "  }\n"
+    " }\n"
+    " gl_FragColor = vec4(sum / max(total, 0.000001), 1.0);\n"
+    "}\n";
+
+static const char rt_easu_shader[] =
+    "uniform sampler2D frame; uniform vec2 src_size;\n"
+    "vec3 tex(vec2 p) { return texture2D(frame, (p + 0.5) / src_size).rgb; }\n"
+    "float luma(vec3 c) { return c.b * 0.5 + (c.r * 0.5 + c.g); }\n"
+    "void easu_set(inout vec2 dir, inout float len, float w, float la, float lb, float lc, float ld, float le) {\n"
+    " float lx = max(abs(ld - lc), abs(lc - lb)); lx = lx > 0.0 ? 1.0 / lx : 0.0;\n"
+    " float dx = ld - lb; dir.x += dx * w;\n"
+    " lx = clamp(abs(dx) * lx, 0.0, 1.0); len += lx * lx * w;\n"
+    " float ly = max(abs(le - lc), abs(lc - la)); ly = ly > 0.0 ? 1.0 / ly : 0.0;\n"
+    " float dy = le - la; dir.y += dy * w;\n"
+    " ly = clamp(abs(dy) * ly, 0.0, 1.0); len += ly * ly * w;\n"
+    "}\n"
+    "void easu_tap(inout vec3 ac, inout float aw, vec2 off, vec2 dir, vec2 len2, float lob, float clp, vec3 c) {\n"
+    " vec2 v = vec2(off.x * dir.x + off.y * dir.y, off.x * (-dir.y) + off.y * dir.x) * len2;\n"
+    " float d2 = min(dot(v, v), clp);\n"
+    " float wb = 0.4 * d2 - 1.0; float wa = lob * d2 - 1.0;\n"
+    " wb *= wb; wa *= wa;\n"
+    " wb = 1.5625 * wb - 0.5625;\n"
+    " float w = wb * wa; ac += c * w; aw += w;\n"
+    "}\n"
+    "void main() {\n"
+    " vec2 pp = gl_TexCoord[0].xy * src_size - 0.5;\n"
+    " vec2 fp = floor(pp); pp -= fp;\n"
+    " vec3 b = tex(fp + vec2(0.0, -1.0)), c = tex(fp + vec2(1.0, -1.0));\n"
+    " vec3 e = tex(fp + vec2(-1.0, 0.0)), f = tex(fp), g = tex(fp + vec2(1.0, 0.0)), h = tex(fp + vec2(2.0, 0.0));\n"
+    " vec3 i = tex(fp + vec2(-1.0, 1.0)), j = tex(fp + vec2(0.0, 1.0)), k = tex(fp + vec2(1.0, 1.0));\n"
+    " vec3 l = tex(fp + vec2(2.0, 1.0)), n = tex(fp + vec2(0.0, 2.0)), o = tex(fp + vec2(1.0, 2.0));\n"
+    " float Lb = luma(b), Lc = luma(c), Le = luma(e), Lf = luma(f), Lg = luma(g), Lh = luma(h);\n"
+    " float Li = luma(i), Lj = luma(j), Lk = luma(k), Ll = luma(l), Ln = luma(n), Lo = luma(o);\n"
+    " vec2 dir = vec2(0.0); float len = 0.0;\n"
+    " easu_set(dir, len, (1.0 - pp.x) * (1.0 - pp.y), Lb, Le, Lf, Lg, Lj);\n"
+    " easu_set(dir, len, pp.x * (1.0 - pp.y), Lc, Lf, Lg, Lh, Lk);\n"
+    " easu_set(dir, len, (1.0 - pp.x) * pp.y, Lf, Li, Lj, Lk, Ln);\n"
+    " easu_set(dir, len, pp.x * pp.y, Lg, Lj, Lk, Ll, Lo);\n"
+    " float dr = dot(dir, dir);\n"
+    " if (dr < 1.0 / 32768.0) dir = vec2(1.0, 0.0); else dir *= inversesqrt(dr);\n"
+    " len = len * 0.5; len *= len;\n"
+    " float stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));\n"
+    " vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);\n"
+    " float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;\n"
+    " float clp = 1.0 / lob;\n"
+    " vec3 mn = min(min(f, g), min(j, k)), mx = max(max(f, g), max(j, k));\n"
+    " vec3 ac = vec3(0.0); float aw = 0.0;\n"
+    " easu_tap(ac, aw, vec2(0.0, -1.0) - pp, dir, len2, lob, clp, b);\n"
+    " easu_tap(ac, aw, vec2(1.0, -1.0) - pp, dir, len2, lob, clp, c);\n"
+    " easu_tap(ac, aw, vec2(-1.0, 1.0) - pp, dir, len2, lob, clp, i);\n"
+    " easu_tap(ac, aw, vec2(0.0, 1.0) - pp, dir, len2, lob, clp, j);\n"
+    " easu_tap(ac, aw, vec2(0.0, 0.0) - pp, dir, len2, lob, clp, f);\n"
+    " easu_tap(ac, aw, vec2(-1.0, 0.0) - pp, dir, len2, lob, clp, e);\n"
+    " easu_tap(ac, aw, vec2(1.0, 1.0) - pp, dir, len2, lob, clp, k);\n"
+    " easu_tap(ac, aw, vec2(2.0, 1.0) - pp, dir, len2, lob, clp, l);\n"
+    " easu_tap(ac, aw, vec2(2.0, 0.0) - pp, dir, len2, lob, clp, h);\n"
+    " easu_tap(ac, aw, vec2(1.0, 0.0) - pp, dir, len2, lob, clp, g);\n"
+    " easu_tap(ac, aw, vec2(1.0, 2.0) - pp, dir, len2, lob, clp, o);\n"
+    " easu_tap(ac, aw, vec2(0.0, 2.0) - pp, dir, len2, lob, clp, n);\n"
+    " gl_FragColor = vec4(min(mx, max(mn, ac / aw)), 1.0);\n"
+    "}\n";
+
+/* RCAS also applies the gamma exponent, as the final pass into the window. */
+static const char rt_rcas_shader[] =
+    "uniform sampler2D frame; uniform vec2 texel; uniform float exponent; uniform float sharpness;\n"
+    "void main() {\n"
+    " vec2 uv = gl_TexCoord[0].xy;\n"
+    " vec3 b = texture2D(frame, uv + vec2(0.0, texel.y)).rgb;\n"
+    " vec3 d = texture2D(frame, uv - vec2(texel.x, 0.0)).rgb;\n"
+    " vec3 e = texture2D(frame, uv).rgb;\n"
+    " vec3 f = texture2D(frame, uv + vec2(texel.x, 0.0)).rgb;\n"
+    " vec3 h = texture2D(frame, uv - vec2(0.0, texel.y)).rgb;\n"
+    " vec3 mn = min(min(min(b, d), min(f, h)), e), mx = max(max(max(b, d), max(f, h)), e);\n"
+    " vec3 hit_min = mn / max(4.0 * mx, vec3(0.00001));\n"
+    " vec3 hit_max = (1.0 - mx) / min(4.0 * mn - 4.0, vec3(-0.00001));\n"
+    " vec3 lobes = max(-hit_min, hit_max);\n"
+    " float lobe = max(-0.1875, min(max(lobes.r, max(lobes.g, lobes.b)), 0.0)) * sharpness;\n"
+    " vec3 c = clamp((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 0.0, 1.0);\n"
+    " gl_FragColor = vec4(pow(c, vec3(exponent)), 1.0);\n"
+    "}\n";
+
+static struct {
+    int state;  /* 0 unresolved, 1 ready, -1 unavailable (bilinear is used instead) */
+    unsigned downsample, easu, rcas;
+    int down_size, down_ratio, easu_size, rcas_texel, rcas_exponent, rcas_sharpness;
+} gl_scale;
+
+static unsigned rt_compile_program(const char *fragment) {
+    const char *sources[2] = {gamma_vertex_shader, fragment};
+    unsigned types[2] = {GL_VERTEX_SHADER_, GL_FRAGMENT_SHADER_};
+    unsigned program = gl_gamma.CreateProgram();
+    for (int i = 0; i < 2; i++) {
+        unsigned shader = gl_gamma.CreateShader(types[i]);
+        int ok = 0;
+        gl_gamma.ShaderSource(shader, 1, &sources[i], NULL);
+        gl_gamma.CompileShader(shader);
+        gl_gamma.GetShaderiv(shader, GL_COMPILE_STATUS_, &ok);
+        if (!ok) return 0;
+        gl_gamma.AttachShader(program, shader);
+    }
+    int linked = 0;
+    gl_gamma.LinkProgram(program);
+    gl_gamma.GetProgramiv(program, GL_LINK_STATUS_, &linked);
+    if (!linked) return 0;
+    int previous = 0;
+    gl_gamma.GetIntegerv(GL_CURRENT_PROGRAM_, &previous);
+    gl_gamma.UseProgram(program);
+    gl_gamma.Uniform1i(gl_gamma.GetUniformLocation(program, "frame"), 0);
+    gl_gamma.UseProgram((unsigned)previous);
+    return program;
+}
+
+/* Compile the scalers in the current context, once. */
+static int rt_scalers_ready(void) {
+    if (gl_scale.state) return gl_scale.state > 0;
+    gl_scale.state = -1;
+    if (!resolve_gl_gamma()) return 0;
+    gl_scale.downsample = rt_compile_program(rt_downsample_shader);
+    gl_scale.easu = rt_compile_program(rt_easu_shader);
+    gl_scale.rcas = rt_compile_program(rt_rcas_shader);
+    if (!gl_scale.downsample || !gl_scale.easu || !gl_scale.rcas) {
+        fprintf(stderr, "[t2_hook] Scaling shaders did not compile; using bilinear scaling\n");
+        return 0;
+    }
+    gl_scale.down_size = gl_gamma.GetUniformLocation(gl_scale.downsample, "src_size");
+    gl_scale.down_ratio = gl_gamma.GetUniformLocation(gl_scale.downsample, "ratio");
+    gl_scale.easu_size = gl_gamma.GetUniformLocation(gl_scale.easu, "src_size");
+    gl_scale.rcas_texel = gl_gamma.GetUniformLocation(gl_scale.rcas, "texel");
+    gl_scale.rcas_exponent = gl_gamma.GetUniformLocation(gl_scale.rcas, "exponent");
+    gl_scale.rcas_sharpness = gl_gamma.GetUniformLocation(gl_scale.rcas, "sharpness");
+    gl_scale.state = 1;
+    return 1;
+}
+
+/* RCAS sharpness as AMD's linear scale, exp2(-stops): video.sharpen 0 keeps
+   AMD's default of 0.2 stops, otherwise 0 (off) to 1 (strongest) maps to 2 to
+   0 stops. */
+static float rcas_sharpness(void) {
+    float sharpen = post_sharpness();
+    float stops = sharpen > 0.0f ? 2.0f * (1.0f - sharpen) : 0.2f;
+    return exp2f(-stops);
+}
+
+/* Draw texture over the current viewport with the current program. */
+static void rt_quad(unsigned texture) {
+    gl_gamma.BindTexture(GL_TEXTURE_2D_, texture);
+    gl_gamma.Begin(GL_QUADS_);
+    gl_gamma.TexCoord2f(0, 0); gl_gamma.Vertex2f(-1, -1);
+    gl_gamma.TexCoord2f(1, 0); gl_gamma.Vertex2f(1, -1);
+    gl_gamma.TexCoord2f(1, 1); gl_gamma.Vertex2f(1, 1);
+    gl_gamma.TexCoord2f(0, 1); gl_gamma.Vertex2f(-1, 1);
+    gl_gamma.End();
+}
+
 /* Delete the targets while the context that owns them is still current. */
 static void rt_teardown(void) {
     if (gl_rt.state > 0 && (rt.fbo || rt.ms_fbo)) {
@@ -6281,7 +6554,13 @@ static void rt_teardown(void) {
         if (rt.ms_depth) gl_rt.DeleteRenderbuffers(1, &rt.ms_depth);
         if (rt.fbo) gl_rt.DeleteFramebuffers(1, &rt.fbo);
         if (rt.depth) gl_rt.DeleteRenderbuffers(1, &rt.depth);
-        if (rt.color_texture && gl_gamma.DeleteTextures) gl_gamma.DeleteTextures(1, &rt.color_texture);
+        if (rt.read_fbo) gl_rt.DeleteFramebuffers(1, &rt.read_fbo);
+        if (rt.scaled_fbo) gl_rt.DeleteFramebuffers(1, &rt.scaled_fbo);
+        if (gl_gamma.DeleteTextures) {
+            if (rt.color_texture) gl_gamma.DeleteTextures(1, &rt.color_texture);
+            if (rt.read_texture) gl_gamma.DeleteTextures(1, &rt.read_texture);
+            if (rt.scaled_texture) gl_gamma.DeleteTextures(1, &rt.scaled_texture);
+        }
     }
     memset(&rt, 0, sizeof(rt));
 }
@@ -6295,22 +6574,67 @@ static unsigned rt_renderbuffer(int samples, unsigned format, int width, int hei
     return buffer;
 }
 
-/* After SDL_SetVideoMode, with the new context current. */
-static void rt_setup(int game_w, int game_h, int real_w, int real_h, int scale_mode, int samples) {
-    int scaling = scale_mode && (real_w != game_w || real_h != game_h);
-    if ((!scaling && !samples) || game_w <= 0 || game_h <= 0) return;
-    if (!resolve_gl_gamma() || !resolve_gl_rt()) return;
-    int previous_texture = 0;
-    gl_gamma.GetIntegerv(GL_TEXTURE_BINDING_2D_, &previous_texture);
-    gl_gamma.GenTextures(1, &rt.color_texture);
-    gl_gamma.BindTexture(GL_TEXTURE_2D_, rt.color_texture);
-    gl_gamma.TexParameteri(GL_TEXTURE_2D_, GL_TEXTURE_MIN_FILTER_, scaling ? GL_LINEAR_ : GL_NEAREST_);
-    gl_gamma.TexParameteri(GL_TEXTURE_2D_, GL_TEXTURE_MAG_FILTER_, scaling ? GL_LINEAR_ : GL_NEAREST_);
+/* An RGBA8 texture, clamped, with the given filter. The caller restores the binding. */
+static unsigned rt_color_texture(int width, int height, int filter) {
+    unsigned texture = 0;
+    gl_gamma.GenTextures(1, &texture);
+    gl_gamma.BindTexture(GL_TEXTURE_2D_, texture);
+    gl_gamma.TexParameteri(GL_TEXTURE_2D_, GL_TEXTURE_MIN_FILTER_, filter);
+    gl_gamma.TexParameteri(GL_TEXTURE_2D_, GL_TEXTURE_MAG_FILTER_, filter);
     gl_gamma.TexParameteri(GL_TEXTURE_2D_, GL_TEXTURE_WRAP_S_, GL_CLAMP_TO_EDGE_);
     gl_gamma.TexParameteri(GL_TEXTURE_2D_, GL_TEXTURE_WRAP_T_, GL_CLAMP_TO_EDGE_);
-    gl_gamma.TexImage2D(GL_TEXTURE_2D_, 0, GL_RGBA8_, game_w, game_h, 0, GL_RGBA_, GL_UNSIGNED_BYTE_, NULL);
+    gl_gamma.TexImage2D(GL_TEXTURE_2D_, 0, GL_RGBA8_, width, height, 0, GL_RGBA_, GL_UNSIGNED_BYTE_, NULL);
+    return texture;
+}
+
+/* A framebuffer with texture as its only colour attachment, or 0 if incomplete. */
+static unsigned rt_texture_fbo(unsigned texture) {
+    unsigned fbo = 0;
+    gl_rt.GenFramebuffers(1, &fbo);
+    gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, fbo);
+    gl_rt.FramebufferTexture2D(GL_FRAMEBUFFER_, GL_COLOR_ATTACHMENT0_, GL_TEXTURE_2D_, texture, 0);
+    if (gl_rt.CheckFramebufferStatus(GL_FRAMEBUFFER_) != GL_FRAMEBUFFER_COMPLETE_) {
+        gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, 0);
+        gl_rt.DeleteFramebuffers(1, &fbo);
+        return 0;
+    }
+    return fbo;
+}
+
+static const char *const rt_filter_names[] = {"bilinear", "downsampled", "FSR 1"};
+
+/* After SDL_SetVideoMode, with the new context current. */
+static void rt_setup(int game_w, int game_h, int real_w, int real_h, int scale_mode, int samples) {
+    memset(&gl_scale, 0, sizeof(gl_scale));  /* the programs went with the old context */
+    int scaling = scale_mode && (real_w != game_w || real_h != game_h);
+    int percent = render_resolution_percent();
+    if ((!scaling && !samples && percent == 100) || game_w <= 0 || game_h <= 0) return;
+    if (!resolve_gl_gamma() || !resolve_gl_rt()) return;
+    int max_texture = 0, max_renderbuffer = 0, int_w = game_w, int_h = game_h;
+    gl_gamma.GetIntegerv(GL_MAX_TEXTURE_SIZE_, &max_texture);
+    gl_gamma.GetIntegerv(GL_MAX_RENDERBUFFER_SIZE_, &max_renderbuffer);
+    int max_size = max_texture > 0 && (max_renderbuffer <= 0 || max_texture < max_renderbuffer) ? max_texture
+                                                                                                : max_renderbuffer;
+    if (percent != 100) render_internal_size(game_w, game_h, percent, max_size, &int_w, &int_h);
+    int resized = int_w != game_w || int_h != game_h;
+    struct render_rect rect = scaling ? render_fit_rect(game_w, game_h, real_w, real_h, scale_mode == 2)
+                                      : (struct render_rect){0, 0, real_w, real_h};
+    int filter = render_filter(int_w, int_h, rect.w, rect.h, upscaler_fsr());
+    int previous_texture = 0;
+    gl_gamma.GetIntegerv(GL_TEXTURE_BINDING_2D_, &previous_texture);
+    int same_size = int_w == rect.w && int_h == rect.h;
+    rt.color_texture = rt_color_texture(int_w, int_h, same_size ? GL_NEAREST_ : GL_LINEAR_);
+    if (resized) rt.read_texture = rt_color_texture(game_w, game_h, GL_NEAREST_);
+    if (filter != RT_FILTER_BILINEAR) rt.scaled_texture = rt_color_texture(rect.w, rect.h, GL_NEAREST_);
     gl_gamma.BindTexture(GL_TEXTURE_2D_, (unsigned)previous_texture);
-    rt.depth = rt_renderbuffer(0, GL_DEPTH24_STENCIL8_, game_w, game_h);
+    if (resized && !(rt.read_fbo = rt_texture_fbo(rt.read_texture))) {
+        fprintf(stderr, "[t2_hook] Render target unavailable: read framebuffer incomplete\n");
+        rt_teardown();
+        return;
+    }
+    if (filter != RT_FILTER_BILINEAR && !(rt.scaled_fbo = rt_texture_fbo(rt.scaled_texture)))
+        filter = RT_FILTER_BILINEAR;
+    rt.depth = rt_renderbuffer(0, GL_DEPTH24_STENCIL8_, int_w, int_h);
     gl_rt.GenFramebuffers(1, &rt.fbo);
     gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt.fbo);
     gl_rt.FramebufferTexture2D(GL_FRAMEBUFFER_, GL_COLOR_ATTACHMENT0_, GL_TEXTURE_2D_, rt.color_texture, 0);
@@ -6325,8 +6649,8 @@ static void rt_setup(int game_w, int game_h, int real_w, int real_h, int scale_m
         gl_gamma.GetIntegerv(GL_MAX_SAMPLES_, &most);
         if (samples > most) samples = most;
         if (samples >= 2) {
-            rt.ms_color = rt_renderbuffer(samples, GL_RGBA8_, game_w, game_h);
-            rt.ms_depth = rt_renderbuffer(samples, GL_DEPTH24_STENCIL8_, game_w, game_h);
+            rt.ms_color = rt_renderbuffer(samples, GL_RGBA8_, int_w, int_h);
+            rt.ms_depth = rt_renderbuffer(samples, GL_DEPTH24_STENCIL8_, int_w, int_h);
             gl_rt.GenFramebuffers(1, &rt.ms_fbo);
             gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt.ms_fbo);
             gl_rt.FramebufferRenderbuffer(GL_FRAMEBUFFER_, GL_COLOR_ATTACHMENT0_, GL_RENDERBUFFER_, rt.ms_color);
@@ -6346,20 +6670,35 @@ static void rt_setup(int game_w, int game_h, int real_w, int real_h, int scale_m
         }
     }
     gl_rt.BindRenderbuffer(GL_RENDERBUFFER_, 0);
-    if (!scaling && !samples) {  /* nothing left to do */
+    if (!scaling && !samples && !resized) {  /* nothing left to do */
         rt_teardown();
         return;
     }
     rt.samples = samples;
     rt.scaling = scaling;
+    rt.resized = resized;
+    rt.filter = filter;
     rt.game_w = game_w; rt.game_h = game_h;
     rt.real_w = real_w; rt.real_h = real_h;
-    rt.rect = render_fit_rect(game_w, game_h, real_w, real_h, scale_mode == 2);
+    rt.int_w = int_w; rt.int_h = int_h;
+    rt.sx = (float)int_w / (float)game_w;
+    rt.sy = (float)int_h / (float)game_h;
+    rt.line_scale = (rt.sx + rt.sy) * 0.5f;
+    rt.rect = rect;
+    /* The game's GL state starts as a full-window viewport and scissor box. */
+    rt.game_viewport[2] = rt.game_scissor[2] = game_w;
+    rt.game_viewport[3] = rt.game_scissor[3] = game_h;
     gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt_draw_fbo());
+    if (resized) gl_gamma.Viewport(0, 0, int_w, int_h);  /* the game sets its scissor box before use */
     rt.active = 1;
     fprintf(stderr, "[t2_hook] Rendering %dx%d into a %dx%d window%s%s\n", game_w, game_h, real_w, real_h,
             scaling ? (scale_mode == 2 ? ", stretched" : ", scaled to fit") : "",
             samples ? ", multisampled" : "");
+    if (resized)
+        fprintf(stderr, "[t2_hook] Render resolution %d%%: drawing at %dx%d, %s into %dx%d\n", percent, int_w,
+                int_h, rt_filter_names[filter], rect.w, rect.h);
+    else if (scaling && filter == RT_FILTER_FSR)
+        fprintf(stderr, "[t2_hook] Upscaling with FSR 1\n");
     if (samples) fprintf(stderr, "[t2_hook] MSAA %dx\n", samples);
 }
 
@@ -6370,7 +6709,7 @@ static void rt_resolve(void) {
     gl_gamma.Disable(GL_SCISSOR_TEST_);
     gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, rt.ms_fbo);
     gl_rt.BindFramebuffer(GL_DRAW_FRAMEBUFFER_, rt.fbo);
-    gl_rt.BlitFramebuffer(0, 0, rt.game_w, rt.game_h, 0, 0, rt.game_w, rt.game_h,
+    gl_rt.BlitFramebuffer(0, 0, rt.int_w, rt.int_h, 0, 0, rt.int_w, rt.int_h,
                           GL_COLOR_BUFFER_BIT_, GL_NEAREST_);
     gl_gamma.PopAttrib();
 }
@@ -6382,15 +6721,34 @@ static unsigned rt_depth_read_source(void) {
     if (rt.samples) {
         gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, rt.ms_fbo);
         gl_rt.BindFramebuffer(GL_DRAW_FRAMEBUFFER_, rt.fbo);
-        gl_rt.BlitFramebuffer(0, 0, rt.game_w, rt.game_h, 0, 0, rt.game_w, rt.game_h,
+        gl_rt.BlitFramebuffer(0, 0, rt.int_w, rt.int_h, 0, 0, rt.int_w, rt.int_h,
                               0x00000100, GL_NEAREST_);
     }
     return rt.fbo;
 }
 
+/* Draw source (int_w x int_h) into the scaled target with the downsample or
+   EASU pass; post_begin has set up the state. */
+static void rt_scale_pass(unsigned source, int filter) {
+    gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt.scaled_fbo);
+    gl_gamma.Viewport(0, 0, rt.rect.w, rt.rect.h);
+    if (filter == RT_FILTER_DOWNSAMPLE) {
+        float ratio_x = (float)rt.int_w / (float)rt.rect.w, ratio_y = (float)rt.int_h / (float)rt.rect.h;
+        gl_gamma.UseProgram(gl_scale.downsample);
+        gl_gamma.Uniform2f(gl_scale.down_size, (float)rt.int_w, (float)rt.int_h);
+        gl_gamma.Uniform2f(gl_scale.down_ratio, ratio_x > 4.0f ? 4.0f : ratio_x, ratio_y > 4.0f ? 4.0f : ratio_y);
+    } else {
+        gl_gamma.UseProgram(gl_scale.easu);
+        gl_gamma.Uniform2f(gl_scale.easu_size, (float)rt.int_w, (float)rt.int_h);
+    }
+    rt_quad(source);
+    gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, 0);
+}
+
 /* Before the swap: draw the game's frame into the window. */
 static void rt_present(void) {
     float exponent = post_exponent();
+    int filter = rt.filter;
     gl_gamma.PushAttrib(GL_ALL_ATTRIB_BITS_);
     gl_gamma.Disable(GL_SCISSOR_TEST_);
     gl_gamma.ColorMask(1, 1, 1, 1);
@@ -6401,18 +6759,36 @@ static void rt_present(void) {
         gl_rt.ClearColor(0, 0, 0, 1);
         gl_rt.Clear(GL_COLOR_BUFFER_BIT_);
     }
-    if (exponent > 0.0f && gl_gamma.state > 0) {
+    if (filter != RT_FILTER_BILINEAR && (gl_gamma.state <= 0 || !rt_scalers_ready())) filter = RT_FILTER_BILINEAR;
+    if ((exponent > 0.0f || filter != RT_FILTER_BILINEAR) && gl_gamma.state > 0) {
+        if (exponent <= 0.0f) exponent = 1.0f;
         post_begin();
-        unsigned effects = reshade_wanted() ? reshade_run(rt.color_texture, rt.game_w, rt.game_h) : 0;
+        unsigned source = reshade_wanted() ? reshade_run(rt.color_texture, rt.int_w, rt.int_h) : 0;
+        int source_w = rt.int_w, source_h = rt.int_h;
+        if (!source) source = rt.color_texture;
+        if (filter != RT_FILTER_BILINEAR) {
+            rt_scale_pass(source, filter);
+            source = rt.scaled_texture;
+            source_w = rt.rect.w;
+            source_h = rt.rect.h;
+        }
         gl_gamma.Viewport(rt.rect.x, rt.rect.y, rt.rect.w, rt.rect.h);
-        post_quad(effects ? effects : rt.color_texture, rt.game_w, rt.game_h, exponent, post_sharpness());
+        if (filter == RT_FILTER_FSR) {
+            gl_gamma.UseProgram(gl_scale.rcas);
+            gl_gamma.Uniform2f(gl_scale.rcas_texel, 1.0f / (float)source_w, 1.0f / (float)source_h);
+            gl_gamma.Uniform1f(gl_scale.rcas_exponent, exponent);
+            gl_gamma.Uniform1f(gl_scale.rcas_sharpness, rcas_sharpness());
+            rt_quad(source);
+        } else {
+            post_quad(source, source_w, source_h, exponent, post_sharpness());
+        }
         post_end();
     } else {
         gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, rt.fbo);
         gl_rt.BindFramebuffer(GL_DRAW_FRAMEBUFFER_, 0);
-        gl_rt.BlitFramebuffer(0, 0, rt.game_w, rt.game_h, rt.rect.x, rt.rect.y,
+        gl_rt.BlitFramebuffer(0, 0, rt.int_w, rt.int_h, rt.rect.x, rt.rect.y,
                               rt.rect.x + rt.rect.w, rt.rect.y + rt.rect.h, GL_COLOR_BUFFER_BIT_,
-                              rt.scaling ? GL_LINEAR_ : GL_NEAREST_);
+                              rt.int_w == rt.rect.w && rt.int_h == rt.rect.h ? GL_NEAREST_ : GL_LINEAR_);
         gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, 0);
     }
     gl_gamma.PopAttrib();
@@ -6425,6 +6801,14 @@ static void (*real_gl_draw_buffer)(unsigned);
 static void (*real_gl_read_buffer)(unsigned);
 static void (*real_gl_read_pixels)(int, int, int, int, unsigned, unsigned, void *);
 static void (*real_gl_copy_tex_sub_image)(unsigned, int, int, int, int, int, int, int);
+static void (*real_gl_copy_tex_image)(unsigned, int, unsigned, int, int, int, int, int);
+static void (*real_gl_viewport)(int, int, int, int);
+static void (*real_gl_scissor)(int, int, int, int);
+static void (*real_gl_get_integerv)(unsigned, int *);
+static void (*real_gl_get_floatv)(unsigned, float *);
+static void (*real_gl_get_doublev)(unsigned, double *);
+static void (*real_gl_line_width)(float);
+static void (*real_gl_point_size)(float);
 
 static void gl_draw_buffer_rt(unsigned mode) {
     if (real_gl_draw_buffer) real_gl_draw_buffer(remap_draw_buffer(mode, rt.active));
@@ -6434,53 +6818,143 @@ static void gl_read_buffer_rt(unsigned mode) {
     if (real_gl_read_buffer) real_gl_read_buffer(remap_draw_buffer(mode, rt.active));
 }
 
-/* Reads from a multisampled framebuffer are invalid: resolve and read the
-   single-sampled copy (glReadPixels for screenshots, glCopyTexSubImage2D). */
-static int rt_begin_read(void) {
-    if (!rt.active || !rt.samples) return 0;
-    rt_resolve();
-    gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, rt.fbo);
-    gl_rt.BindFramebuffer(GL_DRAW_FRAMEBUFFER_, rt.ms_fbo);
+static void gl_viewport_rt(int x, int y, int width, int height) {
+    if (!real_gl_viewport) return;
+    if (!rt.active || !rt.resized) {
+        real_gl_viewport(x, y, width, height);
+        return;
+    }
+    int box[4] = {x, y, width, height}, scaled[4];
+    memcpy(rt.game_viewport, box, sizeof(box));
+    rt_scale_box(box, rt.sx, rt.sy, scaled);
+    real_gl_viewport(scaled[0], scaled[1], scaled[2], scaled[3]);
+}
+
+static void gl_scissor_rt(int x, int y, int width, int height) {
+    if (!real_gl_scissor) return;
+    if (!rt.active || !rt.resized) {
+        real_gl_scissor(x, y, width, height);
+        return;
+    }
+    int box[4] = {x, y, width, height}, scaled[4];
+    memcpy(rt.game_scissor, box, sizeof(box));
+    rt_scale_box(box, rt.sx, rt.sy, scaled);
+    real_gl_scissor(scaled[0], scaled[1], scaled[2], scaled[3]);
+}
+
+/* The viewport or scissor box in game pixels into out; 0 for any other query. */
+static int rt_game_box(unsigned pname, int out[4]) {
+    if (!rt.active || !rt.resized || (pname != GL_VIEWPORT_ && pname != GL_SCISSOR_BOX_)) return 0;
+    int real[4] = {0, 0, 0, 0};
+    gl_gamma.GetIntegerv(pname, real);
+    rt_unscale_box(real, pname == GL_VIEWPORT_ ? rt.game_viewport : rt.game_scissor, rt.sx, rt.sy, out);
     return 1;
 }
 
-static void rt_end_read(int resolved) {
-    if (resolved) gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt.ms_fbo);
+static void gl_get_integerv_rt(unsigned pname, int *params) {
+    if (params && rt_game_box(pname, params)) return;
+    if (real_gl_get_integerv) real_gl_get_integerv(pname, params);
+}
+
+static void gl_get_floatv_rt(unsigned pname, float *params) {
+    int box[4];
+    if (params && rt_game_box(pname, box)) {
+        for (int i = 0; i < 4; i++) params[i] = (float)box[i];
+        return;
+    }
+    if (real_gl_get_floatv) real_gl_get_floatv(pname, params);
+}
+
+static void gl_get_doublev_rt(unsigned pname, double *params) {
+    int box[4];
+    if (params && rt_game_box(pname, box)) {
+        for (int i = 0; i < 4; i++) params[i] = (double)box[i];
+        return;
+    }
+    if (real_gl_get_doublev) real_gl_get_doublev(pname, params);
+}
+
+static void gl_line_width_rt(float width) {
+    if (real_gl_line_width) real_gl_line_width(rt.active && rt.resized ? width * rt.line_scale : width);
+}
+
+static void gl_point_size_rt(float size) {
+    if (real_gl_point_size) real_gl_point_size(rt.active && rt.resized ? size * rt.line_scale : size);
+}
+
+/* Reads from a multisampled framebuffer are invalid, and a resized one holds
+   different pixels: resolve, and with a resized target also scale the box
+   being read into a copy at the game's size, then read that (glReadPixels for
+   screenshots, glCopyTex(Sub)Image2D). */
+static int rt_begin_read(int x, int y, int width, int height) {
+    if (!rt.active || (!rt.samples && !rt.resized)) return 0;
+    rt_resolve();
+    if (rt.resized) {
+        int box[4] = {x, y, width, height}, scaled[4];
+        rt_scale_box(box, rt.sx, rt.sy, scaled);
+        gl_gamma.PushAttrib(GL_SCISSOR_BIT_);
+        gl_gamma.Disable(GL_SCISSOR_TEST_);
+        gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, rt.fbo);
+        gl_rt.BindFramebuffer(GL_DRAW_FRAMEBUFFER_, rt.read_fbo);
+        gl_rt.BlitFramebuffer(scaled[0], scaled[1], scaled[0] + scaled[2], scaled[1] + scaled[3],
+                              x, y, x + width, y + height, GL_COLOR_BUFFER_BIT_, GL_LINEAR_);
+        gl_gamma.PopAttrib();
+        gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, rt.read_fbo);
+    } else {
+        gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, rt.fbo);
+    }
+    gl_rt.BindFramebuffer(GL_DRAW_FRAMEBUFFER_, rt_draw_fbo());
+    return 1;
+}
+
+static void rt_end_read(int redirected) {
+    if (redirected) gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt_draw_fbo());
 }
 
 static void gl_read_pixels_rt(int x, int y, int width, int height, unsigned format, unsigned type, void *pixels) {
-    int resolved = rt_begin_read();
+    int redirected = rt_begin_read(x, y, width, height);
     if (real_gl_read_pixels) real_gl_read_pixels(x, y, width, height, format, type, pixels);
-    rt_end_read(resolved);
+    rt_end_read(redirected);
 }
 
 static void gl_copy_tex_sub_image_rt(unsigned target, int level, int xoffset, int yoffset,
                                      int x, int y, int width, int height) {
-    int resolved = rt_begin_read();
+    int redirected = rt_begin_read(x, y, width, height);
     if (real_gl_copy_tex_sub_image)
         real_gl_copy_tex_sub_image(target, level, xoffset, yoffset, x, y, width, height);
-    rt_end_read(resolved);
+    rt_end_read(redirected);
+}
+
+static void gl_copy_tex_image_rt(unsigned target, int level, unsigned format, int x, int y,
+                                 int width, int height, int border) {
+    int redirected = rt_begin_read(x, y, width, height);
+    if (real_gl_copy_tex_image) real_gl_copy_tex_image(target, level, format, x, y, width, height, border);
+    rt_end_read(redirected);
 }
 
 /* A wrapper for one of those entry points, or NULL to keep the original. */
 static void *render_target_proc(const char *proc, void *address) {
     if (!address || !render_target_wanted()) return NULL;
-    if (strcmp(proc, "glDrawBuffer") == 0) {
-        real_gl_draw_buffer = (void (*)(unsigned))address;
-        return (void *)gl_draw_buffer_rt;
+#define RT_WRAP(name, real, wrapper) \
+    if (strcmp(proc, name) == 0) { \
+        *(void **)&real = address; \
+        return (void *)wrapper; \
     }
-    if (strcmp(proc, "glReadBuffer") == 0) {
-        real_gl_read_buffer = (void (*)(unsigned))address;
-        return (void *)gl_read_buffer_rt;
+    RT_WRAP("glDrawBuffer", real_gl_draw_buffer, gl_draw_buffer_rt);
+    RT_WRAP("glReadBuffer", real_gl_read_buffer, gl_read_buffer_rt);
+    RT_WRAP("glReadPixels", real_gl_read_pixels, gl_read_pixels_rt);
+    RT_WRAP("glCopyTexSubImage2D", real_gl_copy_tex_sub_image, gl_copy_tex_sub_image_rt);
+    if (render_resolution_percent() != 100) {  /* coordinates only change with a resized target */
+        RT_WRAP("glCopyTexImage2D", real_gl_copy_tex_image, gl_copy_tex_image_rt);
+        RT_WRAP("glViewport", real_gl_viewport, gl_viewport_rt);
+        RT_WRAP("glScissor", real_gl_scissor, gl_scissor_rt);
+        RT_WRAP("glGetIntegerv", real_gl_get_integerv, gl_get_integerv_rt);
+        RT_WRAP("glGetFloatv", real_gl_get_floatv, gl_get_floatv_rt);
+        RT_WRAP("glGetDoublev", real_gl_get_doublev, gl_get_doublev_rt);
+        RT_WRAP("glLineWidth", real_gl_line_width, gl_line_width_rt);
+        RT_WRAP("glPointSize", real_gl_point_size, gl_point_size_rt);
     }
-    if (strcmp(proc, "glReadPixels") == 0) {
-        real_gl_read_pixels = (void (*)(int, int, int, int, unsigned, unsigned, void *))address;
-        return (void *)gl_read_pixels_rt;
-    }
-    if (strcmp(proc, "glCopyTexSubImage2D") == 0) {
-        real_gl_copy_tex_sub_image = (void (*)(unsigned, int, int, int, int, int, int, int))address;
-        return (void *)gl_copy_tex_sub_image_rt;
-    }
+#undef RT_WRAP
     return NULL;
 }
 
