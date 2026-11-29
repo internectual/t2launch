@@ -19,10 +19,12 @@ static void fake_gl_get_integerv(unsigned pname, int *params) {
     else params[0] = 1234;
 }
 static void fake_gl_line_width(float width) { fake_line_width = width; }
+static unsigned fake_bound;
+static void fake_bind_framebuffer(unsigned target, unsigned fbo) { (void)target; fake_bound = fbo; }
 
 static void set_scale(int game_w, int game_h, int int_w, int int_h) {
     memset(&rt, 0, sizeof rt);
-    rt.active = rt.resized = 1;
+    rt.active = rt.resized = rt.coords = 1;
     rt.game_w = game_w; rt.game_h = game_h; rt.int_w = int_w; rt.int_h = int_h;
     rt.sx = (float)int_w / game_w; rt.sy = (float)int_h / game_h;
     rt.line_scale = (rt.sx + rt.sy) * 0.5f;
@@ -92,6 +94,38 @@ int main(void) {
     gl_get_integerv_rt(GL_VIEWPORT_, box);
     assert(box[0] == 1 && box[1] == 1 && box[2] == 101 && box[3] == 51);
 
+    /* Full-resolution HUD: moving from a 2x scene target to a 1.5x HUD target mid-frame keeps
+       the game's viewport and scissor box in game pixels. */
+    gl_gamma.Viewport = fake_gl_viewport;
+    gl_rt.BindFramebuffer = fake_bind_framebuffer;
+    memset(&rt, 0, sizeof rt);
+    rt.active = 1;
+    rt.game_w = 1280; rt.game_h = 720;
+    rt.int_sx = rt.int_sy = 2.0f;
+    rt.hud_sx = rt.hud_sy = 1.5f;
+    rt.hud_split = 1; rt.fbo = 7; rt.hud_fbo = 9;
+    rt_set_target(RT_TARGET_SCENE);
+    gl_viewport_rt(0, 0, 1280, 720);
+    gl_scissor_rt(100, 50, 200, 100);
+    assert(fake_viewport[2] == 2560 && fake_scissor[0] == 200);
+    rt_switch_target(RT_TARGET_HUD);
+    assert(fake_bound == 9 && rt.coords);
+    assert(fake_viewport[0] == 0 && fake_viewport[2] == 1920 && fake_viewport[3] == 1080);
+    assert(fake_scissor[0] == 150 && fake_scissor[1] == 75 && fake_scissor[2] == 300 && fake_scissor[3] == 150);
+    gl_get_integerv_rt(GL_SCISSOR_BOX_, box);
+    assert(box[0] == 100 && box[1] == 50 && box[2] == 200 && box[3] == 100);
+    gl_line_width_rt(2.0f);
+    assert(fake_line_width == 3.0f);
+    /* A frame without a 3D scene (a menu) starts the next one on the HUD target; one with a split
+       goes back to the scene target. */
+    rt.frame_split = 1;
+    rt_begin_frame();
+    assert(rt.target == RT_TARGET_SCENE && fake_bound == 7 && fake_viewport[2] == 2560);
+    rt_begin_frame();
+    assert(rt.target == RT_TARGET_HUD && fake_bound == 9 && fake_viewport[2] == 1920);
+    /* An upscaled frame splits; a downsampled one never does (decided in rt_setup). */
+    assert(render_filter(1280, 720, 1920, 1080, 1) == RT_FILTER_FSR);
+
     /* Off: everything passes straight through. */
     memset(&rt, 0, sizeof rt);
     gl_viewport_rt(5, 6, 7, 8);
@@ -101,6 +135,6 @@ int main(void) {
     gl_line_width_rt(1.0f);
     assert(fake_line_width == 1.0f);
 
-    puts("render resolution sizes, scaler choice and viewport/scissor wrappers passed");
+    puts("render resolution sizes, scaler choice, viewport/scissor wrappers and HUD target switch passed");
     return 0;
 }

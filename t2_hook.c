@@ -182,6 +182,7 @@ static struct hook_option hook_options[] = {
     {"video.render_scale", "off", NULL, 0, "", 0},
     {"video.render_resolution", "100", NULL, 0, "", 0},
     {"video.upscaler", "bilinear", NULL, 0, "", 0},
+    {"video.hud_full_res", "1", NULL, 0, "", 0},
     {"video.sharpen", "0.0", NULL, 0, "", 0},
     {"sky.layout", "", NULL, 0, "", 0},
     {"sky.full_box", "0", NULL, 0, "", 0},
@@ -6135,6 +6136,10 @@ static void apply_gamma_pass(void) {
  *   a tent filter (supersampling); below, it is upscaled (video.upscaler);
  * - video.upscaler: fsr replaces bilinear upscaling, from either source,
  *   with AMD FidelityFX Super Resolution 1 (EASU, then RCAS sharpening);
+ * - video.hud_full_res: when the frame is scaled up, the scene is scaled
+ *   where the game clears the depth buffer after it (as for ReShade's depth)
+ *   into a second FBO at the screen size, and the HUD is drawn there at full
+ *   resolution; frames without a 3D scene (menus) go there from the start;
  * - video.msaa: the FBO is multisampled and resolved at swap (window-system
  *   MSAA would break the copy-based gamma pass and the game's glReadPixels).
  * The game keeps its own size (it stores the size it asked SDL for), so only
@@ -6264,17 +6269,24 @@ static int resolve_gl_rt(void) {
 /* How the internal frame reaches the window at swap. */
 enum { RT_FILTER_BILINEAR, RT_FILTER_DOWNSAMPLE, RT_FILTER_FSR };
 
+enum { RT_TARGET_SCENE, RT_TARGET_HUD };
+
 static struct {
     int active, scaling, samples, resized, filter;
     int game_w, game_h, real_w, real_h;
     int int_w, int_h;                               /* the internal (drawn) size */
-    float sx, sy, line_scale;                       /* internal / game */
+    float int_sx, int_sy, hud_sx, hud_sy;           /* internal / game and rect / game */
+    float sx, sy, line_scale;                       /* the current target's, / game */
+    int coords;                                     /* the current target is not at the game's size */
+    int hud_split, target;                          /* video.hud_full_res in use; RT_TARGET_* */
+    int frame_scene, frame_split, frame_reshaded;   /* this frame: glFrustum seen, split done, ReShade run */
     struct render_rect rect;
     int game_viewport[4], game_scissor[4];          /* what the game last set, in its pixels */
     unsigned fbo, color_texture, depth;             /* single-sampled, sampled at swap */
     unsigned ms_fbo, ms_color, ms_depth;            /* multisampled, what the game draws to */
     unsigned read_fbo, read_texture;                /* the game's size, for its reads when resized */
     unsigned scaled_fbo, scaled_texture;            /* the window rect's size, the scaler's output */
+    unsigned hud_fbo, hud_texture, hud_depth;       /* the window rect's size, the HUD drawn over the scene */
 } rt;
 
 /* video.render_scale: 0 off, 1 fit, 2 stretch. */
@@ -6308,6 +6320,13 @@ static int upscaler_fsr(void) {
         fsr = value && strcmp(value, "fsr") == 0;
     }
     return fsr;
+}
+
+/* video.hud_full_res: draw the HUD after an upscaled scene at full resolution. */
+static int hud_full_res(void) {
+    static int on = -1;
+    if (on < 0) on = hook_option_bool("video.hud_full_res");
+    return on;
 }
 
 /* video.msaa: 0 or a sample count. */
@@ -6366,6 +6385,9 @@ static int native_fullscreen_size(int *width, int *height) {
 }
 
 static unsigned rt_draw_fbo(void) { return rt.samples ? rt.ms_fbo : rt.fbo; }
+
+/* What the game is drawing into now. */
+static unsigned rt_target_fbo(void) { return rt.target == RT_TARGET_HUD ? rt.hud_fbo : rt_draw_fbo(); }
 
 /* ── Scalers: tent downsample, FSR 1 EASU and RCAS ──
  * FSR 1 follows AMD FidelityFX Super Resolution 1.0 (ffx_fsr1.h, MIT
@@ -6556,7 +6578,10 @@ static void rt_teardown(void) {
         if (rt.depth) gl_rt.DeleteRenderbuffers(1, &rt.depth);
         if (rt.read_fbo) gl_rt.DeleteFramebuffers(1, &rt.read_fbo);
         if (rt.scaled_fbo) gl_rt.DeleteFramebuffers(1, &rt.scaled_fbo);
+        if (rt.hud_fbo) gl_rt.DeleteFramebuffers(1, &rt.hud_fbo);
+        if (rt.hud_depth) gl_rt.DeleteRenderbuffers(1, &rt.hud_depth);
         if (gl_gamma.DeleteTextures) {
+            if (rt.hud_texture) gl_gamma.DeleteTextures(1, &rt.hud_texture);
             if (rt.color_texture) gl_gamma.DeleteTextures(1, &rt.color_texture);
             if (rt.read_texture) gl_gamma.DeleteTextures(1, &rt.read_texture);
             if (rt.scaled_texture) gl_gamma.DeleteTextures(1, &rt.scaled_texture);
@@ -6603,6 +6628,34 @@ static unsigned rt_texture_fbo(unsigned texture) {
 
 static const char *const rt_filter_names[] = {"bilinear", "downsampled", "FSR 1"};
 
+/* Make target the one the game's coordinates map to (no GL calls). */
+static void rt_set_target(int target) {
+    rt.target = target;
+    rt.sx = target == RT_TARGET_HUD ? rt.hud_sx : rt.int_sx;
+    rt.sy = target == RT_TARGET_HUD ? rt.hud_sy : rt.int_sy;
+    rt.line_scale = (rt.sx + rt.sy) * 0.5f;
+    rt.coords = rt.sx != 1.0f || rt.sy != 1.0f;
+}
+
+
+static void (*real_gl_scissor)(int, int, int, int);
+
+/* Switch the game's drawing to another target mid-frame or between frames:
+   bind it and carry the viewport and scissor box over in game pixels. */
+static void rt_switch_target(int target) {
+    int viewport[4] = {0, 0, 0, 0}, scissor[4] = {0, 0, 0, 0};
+    gl_gamma.GetIntegerv(GL_VIEWPORT_, viewport);
+    gl_gamma.GetIntegerv(GL_SCISSOR_BOX_, scissor);
+    rt_unscale_box(viewport, rt.game_viewport, rt.sx, rt.sy, rt.game_viewport);
+    rt_unscale_box(scissor, rt.game_scissor, rt.sx, rt.sy, rt.game_scissor);
+    rt_set_target(target);
+    gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt_target_fbo());
+    rt_scale_box(rt.game_viewport, rt.sx, rt.sy, viewport);
+    rt_scale_box(rt.game_scissor, rt.sx, rt.sy, scissor);
+    gl_gamma.Viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    if (real_gl_scissor) real_gl_scissor(scissor[0], scissor[1], scissor[2], scissor[3]);
+}
+
 /* After SDL_SetVideoMode, with the new context current. */
 static void rt_setup(int game_w, int game_h, int real_w, int real_h, int scale_mode, int samples) {
     memset(&gl_scale, 0, sizeof(gl_scale));  /* the programs went with the old context */
@@ -6620,14 +6673,33 @@ static void rt_setup(int game_w, int game_h, int real_w, int real_h, int scale_m
     struct render_rect rect = scaling ? render_fit_rect(game_w, game_h, real_w, real_h, scale_mode == 2)
                                       : (struct render_rect){0, 0, real_w, real_h};
     int filter = render_filter(int_w, int_h, rect.w, rect.h, upscaler_fsr());
+    int hud_split = hud_full_res() && filter != RT_FILTER_DOWNSAMPLE && (rect.w > int_w || rect.h > int_h);
     int previous_texture = 0;
     gl_gamma.GetIntegerv(GL_TEXTURE_BINDING_2D_, &previous_texture);
     int same_size = int_w == rect.w && int_h == rect.h;
     rt.color_texture = rt_color_texture(int_w, int_h, same_size ? GL_NEAREST_ : GL_LINEAR_);
-    if (resized) rt.read_texture = rt_color_texture(game_w, game_h, GL_NEAREST_);
+    if (resized || hud_split) rt.read_texture = rt_color_texture(game_w, game_h, GL_NEAREST_);
     if (filter != RT_FILTER_BILINEAR) rt.scaled_texture = rt_color_texture(rect.w, rect.h, GL_NEAREST_);
+    if (hud_split) rt.hud_texture = rt_color_texture(rect.w, rect.h, GL_NEAREST_);
     gl_gamma.BindTexture(GL_TEXTURE_2D_, (unsigned)previous_texture);
-    if (resized && !(rt.read_fbo = rt_texture_fbo(rt.read_texture))) {
+    if (hud_split) {
+        rt.hud_depth = rt_renderbuffer(0, GL_DEPTH24_STENCIL8_, rect.w, rect.h);
+        rt.hud_fbo = rt_texture_fbo(rt.hud_texture);
+        if (rt.hud_fbo) {
+            gl_rt.FramebufferRenderbuffer(GL_FRAMEBUFFER_, GL_DEPTH_STENCIL_ATTACHMENT_, GL_RENDERBUFFER_,
+                                          rt.hud_depth);
+            if (gl_rt.CheckFramebufferStatus(GL_FRAMEBUFFER_) != GL_FRAMEBUFFER_COMPLETE_) {
+                gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, 0);
+                gl_rt.DeleteFramebuffers(1, &rt.hud_fbo);
+                rt.hud_fbo = 0;
+            }
+        }
+        if (!rt.hud_fbo) {
+            fprintf(stderr, "[t2_hook] Full-resolution HUD unavailable: framebuffer incomplete\n");
+            hud_split = 0;
+        }
+    }
+    if ((resized || hud_split) && !(rt.read_fbo = rt_texture_fbo(rt.read_texture))) {
         fprintf(stderr, "[t2_hook] Render target unavailable: read framebuffer incomplete\n");
         rt_teardown();
         return;
@@ -6681,15 +6753,18 @@ static void rt_setup(int game_w, int game_h, int real_w, int real_h, int scale_m
     rt.game_w = game_w; rt.game_h = game_h;
     rt.real_w = real_w; rt.real_h = real_h;
     rt.int_w = int_w; rt.int_h = int_h;
-    rt.sx = (float)int_w / (float)game_w;
-    rt.sy = (float)int_h / (float)game_h;
-    rt.line_scale = (rt.sx + rt.sy) * 0.5f;
+    rt.int_sx = (float)int_w / (float)game_w;
+    rt.int_sy = (float)int_h / (float)game_h;
+    rt.hud_sx = (float)rect.w / (float)game_w;
+    rt.hud_sy = (float)rect.h / (float)game_h;
+    rt.hud_split = hud_split;
     rt.rect = rect;
     /* The game's GL state starts as a full-window viewport and scissor box. */
     rt.game_viewport[2] = rt.game_scissor[2] = game_w;
     rt.game_viewport[3] = rt.game_scissor[3] = game_h;
-    gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt_draw_fbo());
-    if (resized) gl_gamma.Viewport(0, 0, int_w, int_h);  /* the game sets its scissor box before use */
+    rt_set_target(hud_split ? RT_TARGET_HUD : RT_TARGET_SCENE);  /* the first frames are menus */
+    gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt_target_fbo());
+    if (rt.coords) gl_gamma.Viewport(0, 0, rt_scale_coord(game_w, rt.sx), rt_scale_coord(game_h, rt.sy));
     rt.active = 1;
     fprintf(stderr, "[t2_hook] Rendering %dx%d into a %dx%d window%s%s\n", game_w, game_h, real_w, real_h,
             scaling ? (scale_mode == 2 ? ", stretched" : ", scaled to fit") : "",
@@ -6697,6 +6772,7 @@ static void rt_setup(int game_w, int game_h, int real_w, int real_h, int scale_m
     if (resized)
         fprintf(stderr, "[t2_hook] Render resolution %d%%: drawing at %dx%d, %s into %dx%d\n", percent, int_w,
                 int_h, rt_filter_names[filter], rect.w, rect.h);
+    if (hud_split) fprintf(stderr, "[t2_hook] HUD drawn at %dx%d over the scaled scene\n", rect.w, rect.h);
     else if (scaling && filter == RT_FILTER_FSR)
         fprintf(stderr, "[t2_hook] Upscaling with FSR 1\n");
     if (samples) fprintf(stderr, "[t2_hook] MSAA %dx\n", samples);
@@ -6745,10 +6821,73 @@ static void rt_scale_pass(unsigned source, int filter) {
     gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, 0);
 }
 
+/* The game cleared the depth buffer after its 3D scene: scale the scene into
+   the HUD target (ReShade and, for FSR, EASU and RCAS run here, on the scene
+   alone) and move the game's drawing there for the rest of the frame. */
+static void rt_split_to_hud(void) {
+    int filter = rt.filter;
+    if (gl_gamma.state <= 0 && !resolve_gl_gamma()) return;
+    if (filter == RT_FILTER_FSR && !rt_scalers_ready()) filter = RT_FILTER_BILINEAR;
+    rt_resolve();
+    post_begin();
+    unsigned source = reshade_wanted() ? reshade_run(rt.color_texture, rt.int_w, rt.int_h) : 0;
+    if (!source) source = rt.color_texture;
+    if (filter == RT_FILTER_FSR) {
+        rt_scale_pass(source, filter);
+        gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt.hud_fbo);
+        gl_gamma.Viewport(0, 0, rt.rect.w, rt.rect.h);
+        gl_gamma.UseProgram(gl_scale.rcas);
+        gl_gamma.Uniform2f(gl_scale.rcas_texel, 1.0f / (float)rt.rect.w, 1.0f / (float)rt.rect.h);
+        gl_gamma.Uniform1f(gl_scale.rcas_exponent, 1.0f);
+        gl_gamma.Uniform1f(gl_scale.rcas_sharpness, rcas_sharpness());
+        rt_quad(rt.scaled_texture);
+    } else {
+        gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt.hud_fbo);
+        gl_gamma.Viewport(0, 0, rt.rect.w, rt.rect.h);
+        post_quad(source, rt.int_w, rt.int_h, 1.0f, 0.0f);  /* bilinear through the texture's filter */
+    }
+    post_end();
+    rt.frame_reshaded = 1;
+    rt_switch_target(RT_TARGET_HUD);
+}
+
+/* Before the swap, with the frame drawn into the HUD target: it is already at
+   the window rect's size, so only gamma (and plain sharpening) remain. */
+static void rt_present_hud(float exponent) {
+    float sharpness = rt.filter == RT_FILTER_FSR && rt.frame_split ? 0.0f : post_sharpness();
+    if (exponent > 0.0f && gl_gamma.state > 0) {
+        post_begin();
+        unsigned source = reshade_wanted() && !rt.frame_reshaded ? reshade_run(rt.hud_texture, rt.rect.w, rt.rect.h) : 0;
+        gl_gamma.Viewport(rt.rect.x, rt.rect.y, rt.rect.w, rt.rect.h);
+        post_quad(source ? source : rt.hud_texture, rt.rect.w, rt.rect.h, exponent, sharpness);
+        post_end();
+    } else {
+        gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, rt.hud_fbo);
+        gl_rt.BindFramebuffer(GL_DRAW_FRAMEBUFFER_, 0);
+        gl_rt.BlitFramebuffer(0, 0, rt.rect.w, rt.rect.h, rt.rect.x, rt.rect.y, rt.rect.x + rt.rect.w,
+                              rt.rect.y + rt.rect.h, GL_COLOR_BUFFER_BIT_, GL_NEAREST_);
+        gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, 0);
+    }
+}
+
 /* Before the swap: draw the game's frame into the window. */
 static void rt_present(void) {
     float exponent = post_exponent();
     int filter = rt.filter;
+    if (rt.target == RT_TARGET_HUD) {
+        gl_gamma.PushAttrib(GL_ALL_ATTRIB_BITS_);
+        gl_gamma.Disable(GL_SCISSOR_TEST_);
+        gl_gamma.ColorMask(1, 1, 1, 1);
+        gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, 0);
+        gl_gamma.Viewport(0, 0, rt.real_w, rt.real_h);
+        if (rt.rect.w != rt.real_w || rt.rect.h != rt.real_h) {  /* the bars */
+            gl_rt.ClearColor(0, 0, 0, 1);
+            gl_rt.Clear(GL_COLOR_BUFFER_BIT_);
+        }
+        rt_present_hud(exponent);
+        gl_gamma.PopAttrib();
+        return;
+    }
     gl_gamma.PushAttrib(GL_ALL_ATTRIB_BITS_);
     gl_gamma.Disable(GL_SCISSOR_TEST_);
     gl_gamma.ColorMask(1, 1, 1, 1);
@@ -6796,6 +6935,15 @@ static void rt_present(void) {
 
 #include "t2_textures.h"
 
+/* After the swap: the next frame starts on the scene target when this one
+   had a 3D scene to split, otherwise (menus) on the full-resolution HUD target. */
+static void rt_begin_frame(void) {
+    int target = rt.hud_split && !rt.frame_split ? RT_TARGET_HUD : RT_TARGET_SCENE;
+    rt.frame_scene = rt.frame_split = rt.frame_reshaded = 0;
+    if (target != rt.target) rt_switch_target(target);
+    else gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt_target_fbo());
+}
+
 /* GL entry points the game resolves through SDL_GL_GetProcAddress. */
 static void (*real_gl_draw_buffer)(unsigned);
 static void (*real_gl_read_buffer)(unsigned);
@@ -6803,7 +6951,8 @@ static void (*real_gl_read_pixels)(int, int, int, int, unsigned, unsigned, void 
 static void (*real_gl_copy_tex_sub_image)(unsigned, int, int, int, int, int, int, int);
 static void (*real_gl_copy_tex_image)(unsigned, int, unsigned, int, int, int, int, int);
 static void (*real_gl_viewport)(int, int, int, int);
-static void (*real_gl_scissor)(int, int, int, int);
+static void (*real_gl_frustum)(double, double, double, double, double, double);
+static void (*real_gl_clear)(unsigned);
 static void (*real_gl_get_integerv)(unsigned, int *);
 static void (*real_gl_get_floatv)(unsigned, float *);
 static void (*real_gl_get_doublev)(unsigned, double *);
@@ -6820,7 +6969,7 @@ static void gl_read_buffer_rt(unsigned mode) {
 
 static void gl_viewport_rt(int x, int y, int width, int height) {
     if (!real_gl_viewport) return;
-    if (!rt.active || !rt.resized) {
+    if (!rt.active || !rt.coords) {
         real_gl_viewport(x, y, width, height);
         return;
     }
@@ -6832,7 +6981,7 @@ static void gl_viewport_rt(int x, int y, int width, int height) {
 
 static void gl_scissor_rt(int x, int y, int width, int height) {
     if (!real_gl_scissor) return;
-    if (!rt.active || !rt.resized) {
+    if (!rt.active || !rt.coords) {
         real_gl_scissor(x, y, width, height);
         return;
     }
@@ -6844,7 +6993,7 @@ static void gl_scissor_rt(int x, int y, int width, int height) {
 
 /* The viewport or scissor box in game pixels into out; 0 for any other query. */
 static int rt_game_box(unsigned pname, int out[4]) {
-    if (!rt.active || !rt.resized || (pname != GL_VIEWPORT_ && pname != GL_SCISSOR_BOX_)) return 0;
+    if (!rt.active || !rt.coords || (pname != GL_VIEWPORT_ && pname != GL_SCISSOR_BOX_)) return 0;
     int real[4] = {0, 0, 0, 0};
     gl_gamma.GetIntegerv(pname, real);
     rt_unscale_box(real, pname == GL_VIEWPORT_ ? rt.game_viewport : rt.game_scissor, rt.sx, rt.sy, out);
@@ -6875,11 +7024,11 @@ static void gl_get_doublev_rt(unsigned pname, double *params) {
 }
 
 static void gl_line_width_rt(float width) {
-    if (real_gl_line_width) real_gl_line_width(rt.active && rt.resized ? width * rt.line_scale : width);
+    if (real_gl_line_width) real_gl_line_width(rt.active && rt.coords ? width * rt.line_scale : width);
 }
 
 static void gl_point_size_rt(float size) {
-    if (real_gl_point_size) real_gl_point_size(rt.active && rt.resized ? size * rt.line_scale : size);
+    if (real_gl_point_size) real_gl_point_size(rt.active && rt.coords ? size * rt.line_scale : size);
 }
 
 /* Reads from a multisampled framebuffer are invalid, and a resized one holds
@@ -6887,14 +7036,15 @@ static void gl_point_size_rt(float size) {
    being read into a copy at the game's size, then read that (glReadPixels for
    screenshots, glCopyTex(Sub)Image2D). */
 static int rt_begin_read(int x, int y, int width, int height) {
-    if (!rt.active || (!rt.samples && !rt.resized)) return 0;
-    rt_resolve();
-    if (rt.resized) {
+    int scene_samples = rt.target == RT_TARGET_SCENE && rt.samples;
+    if (!rt.active || (!scene_samples && !rt.coords)) return 0;
+    if (scene_samples) rt_resolve();
+    if (rt.coords) {
         int box[4] = {x, y, width, height}, scaled[4];
         rt_scale_box(box, rt.sx, rt.sy, scaled);
         gl_gamma.PushAttrib(GL_SCISSOR_BIT_);
         gl_gamma.Disable(GL_SCISSOR_TEST_);
-        gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, rt.fbo);
+        gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, rt.target == RT_TARGET_HUD ? rt.hud_fbo : rt.fbo);
         gl_rt.BindFramebuffer(GL_DRAW_FRAMEBUFFER_, rt.read_fbo);
         gl_rt.BlitFramebuffer(scaled[0], scaled[1], scaled[0] + scaled[2], scaled[1] + scaled[3],
                               x, y, x + width, y + height, GL_COLOR_BUFFER_BIT_, GL_LINEAR_);
@@ -6903,12 +7053,35 @@ static int rt_begin_read(int x, int y, int width, int height) {
     } else {
         gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, rt.fbo);
     }
-    gl_rt.BindFramebuffer(GL_DRAW_FRAMEBUFFER_, rt_draw_fbo());
+    gl_rt.BindFramebuffer(GL_DRAW_FRAMEBUFFER_, rt_target_fbo());
     return 1;
 }
 
 static void rt_end_read(int redirected) {
-    if (redirected) gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt_draw_fbo());
+    if (redirected) gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt_target_fbo());
+}
+
+/* A perspective projection is the 3D scene (the HUD uses glOrtho). */
+static void gl_frustum_rt(double left, double right, double bottom, double top, double near_plane, double far_plane) {
+    if (near_plane > 0.0) rt.frame_scene = 1;
+    if (real_gl_frustum) real_gl_frustum(left, right, bottom, top, near_plane, far_plane);
+}
+
+/* The first depth-only clear after the scene is where the HUD starts (see rs_clear_wrapper). */
+static void gl_clear_rt(unsigned mask) {
+    int split = rt.active && rt.hud_split && rt.frame_scene && !rt.frame_split && (mask & 0x100) &&
+                !(mask & GL_COLOR_BUFFER_BIT_);
+    if (split) rt.frame_split = 1;
+    if (real_gl_clear) real_gl_clear(mask);  /* ReShade takes the scene's depth here first */
+    if (split && rt.target == RT_TARGET_SCENE) {
+        static int reported;
+        if (!reported) {
+            reported = 1;
+            fprintf(stderr, "[t2_hook] Scene scaled at its depth clear; HUD drawn at full resolution\n");
+        }
+        rt_split_to_hud();
+        gl_rt.Clear(mask);  /* the same clear on the HUD target's depth */
+    }
 }
 
 static void gl_read_pixels_rt(int x, int y, int width, int height, unsigned format, unsigned type, void *pixels) {
@@ -6944,7 +7117,17 @@ static void *render_target_proc(const char *proc, void *address) {
     RT_WRAP("glReadBuffer", real_gl_read_buffer, gl_read_buffer_rt);
     RT_WRAP("glReadPixels", real_gl_read_pixels, gl_read_pixels_rt);
     RT_WRAP("glCopyTexSubImage2D", real_gl_copy_tex_sub_image, gl_copy_tex_sub_image_rt);
-    if (render_resolution_percent() != 100) {  /* coordinates only change with a resized target */
+    if (render_resolution_percent() != 100 || (render_scale_mode() && hud_full_res())) {
+        /* coordinates only change with a resized target or a full-resolution HUD */
+        if (hud_full_res() && (strcmp(proc, "glFrustum") == 0 || strcmp(proc, "glClear") == 0)) {
+            void *next = reshade_gl_proc(proc, address);  /* ReShade's wrapper runs inside this one */
+            if (proc[2] == 'F') {
+                *(void **)&real_gl_frustum = next ? next : address;
+                return (void *)gl_frustum_rt;
+            }
+            *(void **)&real_gl_clear = next ? next : address;
+            return (void *)gl_clear_rt;
+        }
         RT_WRAP("glCopyTexImage2D", real_gl_copy_tex_image, gl_copy_tex_image_rt);
         RT_WRAP("glViewport", real_gl_viewport, gl_viewport_rt);
         RT_WRAP("glScissor", real_gl_scissor, gl_scissor_rt);
@@ -9131,7 +9314,7 @@ void SDL_GL_SwapBuffers(void) {
         hud_demo_compass_draw();
     }
     real_sdl_gl_swap_buffers();
-    if (on_game_thread && rt.active) gl_rt.BindFramebuffer(GL_FRAMEBUFFER_, rt_draw_fbo());
+    if (on_game_thread && rt.active) rt_begin_frame();
     cap_frame_rate();
     if (!sdl_gl_swap_hook_reported) {
         sdl_gl_swap_hook_reported = 1;

@@ -287,6 +287,11 @@ OPTIONS = (
            help="How a frame smaller than the screen is scaled up (video.render_scale fullscreen, or "
                 "video.render_resolution below 100): bilinear, or AMD FSR 1 (edge-adaptive upscale "
                 "plus RCAS sharpening, whose strength video.sharpen sets; 0 keeps AMD's default)."),
+    Option("video.hud_full_res", "Video", "Full-resolution HUD when upscaling", "bool", True, hook=True,
+           requires=(("launcher.load_hook", (True,)),),
+           help="When the picture is scaled up (video.render_scale or a render resolution below 100), "
+                "scale only the 3D scene and draw the HUD, chat and menus at the screen's full "
+                "resolution over it, so text stays sharp. Turn off if the HUD looks wrong."),
     Option("video.msaa", "Video", "Anti-aliasing (MSAA samples)", "choice", "0",
            choices=("0", "2", "4", "8"), hook=True, requires=(("launcher.load_hook", (True,)),),
            help="Draw the game into a multisampled framebuffer and resolve it at each frame, which "
@@ -661,7 +666,7 @@ OPTIONS = (
 # sound, server browser or account login.
 CLIENT_ONLY = frozenset((
     "hook.tribesnext", "hook.tribes_tab", "video.full_redraw", "video.fps_limit", "video.borderless",
-    "video.vsync", "video.gamma", "video.render_scale", "video.render_resolution", "video.upscaler", "video.sharpen", "sky.layout", "sky.full_box", "sky.media", "sky.ffmpeg", "sky.stream_audio", "sky.stream_volume", "sky.stream_loop", "sky.stream_fps", "sky.ytdlp", "sky.youtube_height", "sky.face_size", "sky.video_width", "sky.sphere_width", "sky.terminal_width", "sky.terminal_height", "sky.terminal_font", "video.reshade", "video.reshade_preset", "video.reshade_shaders", "video.msaa", "video.anisotropy", "video.mipmaps", "texture.pack_dir", "texture.dump", "texture.dump_dir", "video.mangohud", "video.disable_locked_arrays", "video.software_gl",
+    "video.vsync", "video.gamma", "video.render_scale", "video.render_resolution", "video.upscaler", "video.hud_full_res", "video.sharpen", "sky.layout", "sky.full_box", "sky.media", "sky.ffmpeg", "sky.stream_audio", "sky.stream_volume", "sky.stream_loop", "sky.stream_fps", "sky.ytdlp", "sky.youtube_height", "sky.face_size", "sky.video_width", "sky.sphere_width", "sky.terminal_width", "sky.terminal_height", "sky.terminal_font", "video.reshade", "video.reshade_preset", "video.reshade_shaders", "video.msaa", "video.anisotropy", "video.mipmaps", "texture.pack_dir", "texture.dump", "texture.dump_dir", "video.mangohud", "video.disable_locked_arrays", "video.software_gl",
     "video.xrandr_modes", "browser.many_bots", "browser.web_links", "net.depot_downloads",
     "net.native_auth", "discord.presence", "discord.app_id", "audio.openal_volume_fix",
     "audio.backend", "audio.output_device", "audio.input_device", "audio.mic_gain", "audio.mic_gate",

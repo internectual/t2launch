@@ -1115,8 +1115,16 @@ options bring the parts of it that fit the Linux client:
   GLSL in the hook: the edge-adaptive EASU upscale, then RCAS sharpening
   (with the gamma pass) into the window. `video.sharpen` sets the RCAS
   strength (0 keeps AMD's default of 0.2 stops; 1 is the strongest), in place
-  of the plain contrast-adaptive sharpening. The HUD is part of the frame, so
-  it is upscaled too and its text looks a little soft.
+  of the plain contrast-adaptive sharpening.
+- **Full-resolution HUD** (`video.hud_full_res`, on). With either kind of
+  upscaling, only the 3D scene is scaled. The game clears the depth buffer
+  once right after its scene (the same point ReShade's depth is taken), so at
+  that clear the hook scales the scene (ReShade, then bilinear or FSR's EASU
+  and RCAS) into a second framebuffer at the screen size and moves the game's
+  drawing there, with its coordinates scaled to match: the HUD, chat and
+  crosshair are drawn at full resolution and are not sharpened twice. Frames
+  with no 3D scene (menus, loading screens) are drawn at full resolution from
+  the start. ReShade effects then apply to the scene only.
 - **Anisotropic filtering** (`video.anisotropy`, off/2/4/8/16). Whenever the
   game sets a mipmapped min filter, the hook also sets
   `GL_TEXTURE_MAX_ANISOTROPY_EXT`, capped to the driver's maximum (logged at
