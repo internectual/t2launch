@@ -7060,23 +7060,35 @@ static void gl_point_size_rt(float size) {
    different pixels: resolve, and with a resized target also scale the box
    being read into a copy at the game's size, then read that (glReadPixels for
    screenshots, glCopyTex(Sub)Image2D). */
-static int rt_begin_read(int x, int y, int width, int height) {
+static int rt_begin_read(int x, int y, int width, int height, int finished) {
+    unsigned source = rt.target == RT_TARGET_HUD ? rt.hud_fbo : rt.fbo;
+    float sx = rt.sx, sy = rt.sy;
     int scene_samples = rt.target == RT_TARGET_SCENE && rt.samples;
-    if (!rt.active || (!scene_samples && !rt.coords)) return 0;
+    /* A screenshot (glReadPixels) taken between frames with the full-resolution
+       HUD wants the finished picture: the last frame's HUD target, not the next
+       frame's scene target before its HUD is drawn. */
+    if (finished && rt.active && rt.hud_split && rt.target == RT_TARGET_SCENE && !rt.frame_split) {
+        source = rt.hud_fbo;
+        sx = rt.hud_sx;
+        sy = rt.hud_sy;
+        scene_samples = 0;
+    }
+    int scaled_read = sx != 1.0f || sy != 1.0f;
+    if (!rt.active || (!scene_samples && !scaled_read && source == rt_target_fbo())) return 0;
     if (scene_samples) rt_resolve();
-    if (rt.coords) {
+    if (scaled_read) {
         int box[4] = {x, y, width, height}, scaled[4];
-        rt_scale_box(box, rt.sx, rt.sy, scaled);
+        rt_scale_box(box, sx, sy, scaled);
         gl_gamma.PushAttrib(GL_SCISSOR_BIT_);
         gl_gamma.Disable(GL_SCISSOR_TEST_);
-        gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, rt.target == RT_TARGET_HUD ? rt.hud_fbo : rt.fbo);
+        gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, source);
         gl_rt.BindFramebuffer(GL_DRAW_FRAMEBUFFER_, rt.read_fbo);
         gl_rt.BlitFramebuffer(scaled[0], scaled[1], scaled[0] + scaled[2], scaled[1] + scaled[3],
                               x, y, x + width, y + height, GL_COLOR_BUFFER_BIT_, GL_LINEAR_);
         gl_gamma.PopAttrib();
         gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, rt.read_fbo);
     } else {
-        gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, rt.fbo);
+        gl_rt.BindFramebuffer(GL_READ_FRAMEBUFFER_, source);
     }
     gl_rt.BindFramebuffer(GL_DRAW_FRAMEBUFFER_, rt_target_fbo());
     return 1;
@@ -7110,14 +7122,14 @@ static void gl_clear_rt(unsigned mask) {
 }
 
 static void gl_read_pixels_rt(int x, int y, int width, int height, unsigned format, unsigned type, void *pixels) {
-    int redirected = rt_begin_read(x, y, width, height);
+    int redirected = rt_begin_read(x, y, width, height, 1);
     if (real_gl_read_pixels) real_gl_read_pixels(x, y, width, height, format, type, pixels);
     rt_end_read(redirected);
 }
 
 static void gl_copy_tex_sub_image_rt(unsigned target, int level, int xoffset, int yoffset,
                                      int x, int y, int width, int height) {
-    int redirected = rt_begin_read(x, y, width, height);
+    int redirected = rt_begin_read(x, y, width, height, 0);
     if (real_gl_copy_tex_sub_image)
         real_gl_copy_tex_sub_image(target, level, xoffset, yoffset, x, y, width, height);
     rt_end_read(redirected);
@@ -7125,7 +7137,7 @@ static void gl_copy_tex_sub_image_rt(unsigned target, int level, int xoffset, in
 
 static void gl_copy_tex_image_rt(unsigned target, int level, unsigned format, int x, int y,
                                  int width, int height, int border) {
-    int redirected = rt_begin_read(x, y, width, height);
+    int redirected = rt_begin_read(x, y, width, height, 0);
     if (real_gl_copy_tex_image) real_gl_copy_tex_image(target, level, format, x, y, width, height, border);
     rt_end_read(redirected);
 }
