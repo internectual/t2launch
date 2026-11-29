@@ -285,6 +285,26 @@ OPTIONS = (
            hook=True, requires=(("launcher.load_hook", (True,)),),
            help="For drivers that tear or flicker once the game locks vertex arrays: hide the "
                 "extension so the game never uses it."),
+    Option("video.anisotropy", "Video", "Anisotropic filtering", "choice", "off",
+           choices=("off", "2", "4", "8", "16"), hook=True, requires=(("launcher.load_hook", (True,)),),
+           help="Force anisotropic filtering on every mipmapped texture, capped to the driver's "
+                "maximum. Sharpens terrain and floors at shallow angles; GUI text is left alone."),
+    Option("video.mipmaps", "Video", "Mipmaps", "choice", "stock", choices=("stock", "quality"),
+           hook=True, requires=(("launcher.load_hook", (True,)),),
+           help="quality: trilinear filtering, and mip levels rebuilt gamma-correctly so distant "
+                "textures keep their brightness and alpha-tested trees and grates keep their shape."),
+    Option("texture.pack_dir", "Video", "HD texture pack folder", "text", "", file_dialog="directory",
+           hook=True, requires=(("launcher.load_hook", (True,)),),
+           help="Folder of <hash>.png replacements (.tga and .jpg also work), matched by the "
+                "content of the texture the game uploads. Make them from a texture dump; keep "
+                "each image's aspect ratio. Relative paths are inside the game folder."),
+    Option("texture.dump", "Video", "Dump textures", "bool", False, hook=True, advanced=True,
+           requires=(("launcher.load_hook", (True,)),),
+           help="Write each distinct texture the game uploads as <hash>.png, the names a texture "
+                "pack uses."),
+    Option("texture.dump_dir", "Video", "Texture dump folder", "text", "", file_dialog="directory",
+           hook=True, advanced=True, requires=(("launcher.load_hook", (True,)),),
+           help="Where dumped textures go; blank means texture-dump inside the game folder."),
     Option("video.software_gl", "Video", "Software OpenGL", "bool", False,
            env="T2LAUNCH_SOFTWARE_GL", help="Render with Mesa's software rasterizer."),
     Option("video.xrandr_modes", "Video", "Offer the display's real video modes", "bool", True,
@@ -626,7 +646,7 @@ OPTIONS = (
 # sound, server browser or account login.
 CLIENT_ONLY = frozenset((
     "hook.tribesnext", "hook.tribes_tab", "video.full_redraw", "video.fps_limit", "video.borderless",
-    "video.vsync", "video.gamma", "video.render_scale", "video.sharpen", "sky.layout", "sky.full_box", "sky.media", "sky.ffmpeg", "sky.stream_audio", "sky.stream_volume", "sky.stream_loop", "sky.stream_fps", "sky.ytdlp", "sky.youtube_height", "sky.face_size", "sky.video_width", "sky.sphere_width", "sky.terminal_width", "sky.terminal_height", "sky.terminal_font", "video.reshade", "video.reshade_preset", "video.reshade_shaders", "video.msaa", "video.mangohud", "video.disable_locked_arrays", "video.software_gl",
+    "video.vsync", "video.gamma", "video.render_scale", "video.sharpen", "sky.layout", "sky.full_box", "sky.media", "sky.ffmpeg", "sky.stream_audio", "sky.stream_volume", "sky.stream_loop", "sky.stream_fps", "sky.ytdlp", "sky.youtube_height", "sky.face_size", "sky.video_width", "sky.sphere_width", "sky.terminal_width", "sky.terminal_height", "sky.terminal_font", "video.reshade", "video.reshade_preset", "video.reshade_shaders", "video.msaa", "video.anisotropy", "video.mipmaps", "texture.pack_dir", "texture.dump", "texture.dump_dir", "video.mangohud", "video.disable_locked_arrays", "video.software_gl",
     "video.xrandr_modes", "browser.many_bots", "browser.web_links", "net.depot_downloads",
     "net.native_auth", "discord.presence", "discord.app_id", "audio.openal_volume_fix",
     "audio.backend", "audio.output_device", "audio.input_device", "audio.mic_gain", "audio.mic_gate",

@@ -1067,6 +1067,30 @@ options bring the parts of it that fit the Linux client:
   multisampled framebuffer that is resolved each frame (window-system MSAA
   would break the copy-based gamma pass and the game's `glReadPixels`
   screenshots, which read a resolved copy instead).
+- **Anisotropic filtering** (`video.anisotropy`, off/2/4/8/16). Whenever the
+  game sets a mipmapped min filter, the hook also sets
+  `GL_TEXTURE_MAX_ANISOTROPY_EXT`, capped to the driver's maximum (logged at
+  the first texture). Non-mipmapped GUI textures stay at 1x.
+- **Mipmaps** (`video.mipmaps`, stock/quality). quality turns bilinear
+  (`GL_LINEAR_MIPMAP_NEAREST`) into trilinear, and replaces the engine's
+  box-filtered mip uploads with levels rebuilt from the base image in linear
+  light with an alpha-weighted 1-3-3-1 filter. Textures with mostly on/off
+  alpha (trees, grates) keep the base level's alpha-test coverage at every
+  level, so they do not thin out at distance.
+- **HD texture packs** (`texture.pack_dir`; `texture.dump`, `texture.dump_dir`).
+  Each base level the game uploads is hashed (64-bit FNV-1a over its size,
+  format and tight pixel rows). If the pack folder holds `<hash>.png` (or
+  `.tga`/`.jpg`), that image is uploaded instead with a full rebuilt mip chain,
+  and the game's own mip levels and sub-image updates for it are dropped. It
+  must keep the original's aspect ratio and be at least as large. With
+  `texture.dump` on, every distinct base level is written as `<hash>.png` to
+  the dump folder (default `texture-dump` in the game folder): upscale those
+  and put them in a pack folder. Uniform textures are never dumped or replaced.
+  `./texture_pack.py build texture-dump hd-pack --scale 4` does the upscale
+  (alpha-aware Lanczos, or any external tool via `--upscaler 'cmd {input}
+  {output}'`, such as an ESRGAN build), keeps files you have already edited,
+  and `./texture_pack.py check texture-dump hd-pack` flags wrong names, sizes
+  and aspect ratios.
 - **MangoHud overlay** (`video.mangohud`, off). `run-game` preloads the
   32-bit `libMangoHud_shim.so` (`lib32-mangohud` on Arch) with `MANGOHUD=1`;
   its overlay draws at the real swap, after the hook's post pass.

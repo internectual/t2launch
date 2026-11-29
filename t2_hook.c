@@ -202,6 +202,11 @@ static struct hook_option hook_options[] = {
     {"video.reshade_shaders", "", "T2LAUNCH_RESHADE_SHADERS", 0, "", 0},
     {"video.msaa", "0", NULL, 0, "", 0},
     {"video.disable_locked_arrays", "0", NULL, 0, "", 0},
+    {"video.anisotropy", "off", NULL, 0, "", 0},
+    {"video.mipmaps", "stock", NULL, 0, "", 0},
+    {"texture.pack_dir", "", NULL, 0, "", 0},
+    {"texture.dump", "0", NULL, 0, "", 0},
+    {"texture.dump_dir", "", NULL, 0, "", 0},
     {"net.depot_downloads", "0", NULL, 0, "", 0},
     {"net.native_auth", "0", NULL, 0, "", 0},
     {"discord.presence", "0", NULL, 0, "", 0},
@@ -6413,6 +6418,8 @@ static void rt_present(void) {
     gl_gamma.PopAttrib();
 }
 
+#include "t2_textures.h"
+
 /* GL entry points the game resolves through SDL_GL_GetProcAddress. */
 static void (*real_gl_draw_buffer)(unsigned);
 static void (*real_gl_read_buffer)(unsigned);
@@ -6595,6 +6602,8 @@ void *SDL_GL_GetProcAddress(const char *proc) {
     void *wrapper = render_target_proc(proc, address);
     if (wrapper) return wrapper;
     wrapper = reshade_gl_proc(proc, address);
+    if (wrapper) return wrapper;
+    wrapper = texture_gl_proc(proc, address, real_get_proc);
     if (wrapper) return wrapper;
     if (address && hook_option_bool("ui.no_fog") && strcmp(proc, "glEnable") == 0) {
         real_gl_enable = (void (*)(unsigned))address;
