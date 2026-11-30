@@ -106,7 +106,7 @@ function msSmokeAfterParking(%p)
       "stock ski or sitting sequence supplies the held crouch pose");
    msPose(%p.msRunner, 6.4, 0, 1, 0, 0, true, false, %view, 0, "death");
    msSmokeAssert(%p.msRunner.msAnim $= "death" && %p.msRunner.arcadeSequence $= "death1" &&
-      %p.msRunner.arcadeAnimMode $= "hold", "Donkey Kong native death path is accepted");
+      %p.msRunner.arcadeAnimMode $= "hold", "Matrix Girders native death path is accepted");
    msPose(%p.msRunner, 6.4, 0, 1, 5, 0, true, false, %view, 0, "");
    msSmokeAssert(%p.msRunner.msAnim $= "run", "normal stride resumes after a held action");
    msWeightless(%p.msGroup, "-5 -18 298", "210 12 21");

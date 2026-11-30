@@ -227,7 +227,7 @@ function msStage(%cl)
    %g = new SimGroup();
    MissionCleanup.add(%g);
    %cl.msGroup = %g;
-   // Donkey Kong's actor setup: the models coast under velocity. Keep them
+   // Matrix Girders' actor setup: the models coast under velocity. Keep them
    // just in front of the props, so the engine does not fight tile collision.
    msWeightless(%g, "-5 5 289", "210 11 47");
    return true;
@@ -335,7 +335,7 @@ function msPose(%obj, %x, %z, %face, %vx, %vz, %grounded, %snap, %viewX, %viewVX
       arcadeActorSequence(%obj, "idle", "", 0);
       %obj.msAnim = "";
    }
-   // Use Donkey Kong's single cyclic stride for movement, including in the
+   // Use Matrix Girders' single cyclic stride for movement, including in the
    // air. A short pipe stop or stomp must not restart the script thread:
    // late/coalesced packets can otherwise carry a one-shot's end state.
    %now = getSimTime();

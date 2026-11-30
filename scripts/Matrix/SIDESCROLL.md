@@ -68,7 +68,7 @@ to take over manually. Omit that script for normal play.
 ## Stock actor sequences
 
 `ArcadeActors.cs` supports named looping sequences, one-shot native actions,
-held native actions (including Donkey Kong's death convention), and a frozen
+held native actions (including Matrix Girders' death convention), and a frozen
 pose sampled from a stock sequence. The optional fifth argument requests an
 explicit restart; ordinary updates should leave a continuous loop alone. Use the model's own sequence names; not
 every armor ships the same names. On this stage, the ski sequence (or the sitting fallback)

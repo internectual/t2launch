@@ -25,7 +25,7 @@ function arcadeActorSequence(%obj, %mode, %sequence, %poseMs, %restart)
    if (%mode $= "action" || %mode $= "hold")
    {
       %obj.stopThread(0);
-      // The same stock native path Donkey Kong uses for the barrel death.
+      // The same stock native path Matrix Girders uses for the barrel death.
       %ok = %obj.setActionThread(%sequence, %mode $= "hold");
       %native = %ok;
    }

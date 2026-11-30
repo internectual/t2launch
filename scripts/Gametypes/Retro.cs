@@ -37,7 +37,7 @@ $Retro::ArmorFields = "maxForwardSpeed maxBackwardSpeed maxSideSpeed maxUnderwat
    @ " maxUnderwaterSideSpeed jumpForce jetForce underwaterJetForce minJumpEnergy minJetEnergy minLookAngle maxLookAngle"
    @ " maxFreelookAngle minImpactSpeed";
 $Retro::CrawlMissions = "MatrixTron MatrixSnake MatrixPong MatrixBreakout MatrixInvaders MatrixGalaga MatrixGalagaReal"
-   @ " MatrixPacman MatrixFrogger MatrixDonkey MatrixSideScroll MatrixBlocks";
+   @ " MatrixPacman MatrixFrogger MatrixGirders MatrixSideScroll MatrixBlocks";
 
 // datablocks are deleted by DestroyServer, so this runs at install and again after every CreateServer
 function retroDatablocks()

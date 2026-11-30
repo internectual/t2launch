@@ -23,7 +23,7 @@ does not necessarily make sense as locomotion.
   crouch and held death, and a stock cyclic gait for the Bioderms. The legacy
   replay uses a cyclic gait for its runner too and replaces the visible cast
   on reset while keeping the camera and input seat.
-- **Donkey Kong:** the existing `death1` hold, held root release, wave, and
+- **Matrix Girders:** the existing `death1` hold, held root release, wave, and
   barrel sequence remain unchanged. Loading the optional shared helper
   also enables the gait refresh.
 - **Galaga Real:** flying actors and shots are still repositioned by the
