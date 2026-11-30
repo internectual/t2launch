@@ -167,6 +167,22 @@ class OptionTests(unittest.TestCase):
                                            "hook.console_commands": False}, HOOKED)
         self.assertFalse(no_commands["review.shortcuts"])
 
+    def test_video_resize_features_default_on_only_in_hooked_clients(self):
+        keys = ("video.resizable", "video.custom_resolution")
+        for key in keys:
+            self.assertTrue(t2options.effective({}, HOOKED)[key])
+            self.assertFalse(t2options.effective({"game.executable": "dedicated"}, HOOKED)[key])
+            self.assertFalse(t2options.effective({key: False}, HOOKED)[key])
+            self.assertFalse(t2options.effective({}, {"launcher.load_hook": False})[key])
+        self.assertTrue(t2options.effective({"video.resizable": False}, HOOKED)["video.custom_resolution"])
+
+    def test_upnp_is_opt_in_for_both_host_modes(self):
+        self.assertIn("server.upnp=0", t2options.hook_config({}, HOOKED).splitlines())
+        for exe in ("client", "dedicated"):
+            profile = {"game.executable": exe, "server.upnp": True}
+            self.assertIn("server.upnp=1", t2options.hook_config(profile, HOOKED).splitlines())
+            self.assertIn("server.upnp=0", t2options.hook_config(profile, {"launcher.load_hook": False}).splitlines())
+
     def test_values_are_coerced_and_validated(self):
         self.assertTrue(t2options.chosen({"video.software_gl": "yes"})["video.software_gl"])
         self.assertTrue(t2options.coerce(t2options.BY_KEY["security.safe_soundpacks"], ""))

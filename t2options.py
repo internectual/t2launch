@@ -59,6 +59,7 @@ HOOK_SECTION_CATEGORIES = {
     "Discord": "Discord",
     "Audio": "Audio",
     "Dedicated server": "Dedicated server",
+    "Server hosting": "Network",
 }
 
 
@@ -180,6 +181,12 @@ OPTIONS = (
     Option("video.fps_limit", "Video", "Frame rate limit (0 = off)", "int", 0, hook=True,
            minimum=0, maximum=1000, requires=(("launcher.load_hook", (True,)),),
            help="Cap frames per second to save CPU, GPU, and power; 0 leaves the game uncapped."),
+    Option("video.resizable", "Video", "Resizable game window", "bool", True, hook=True,
+           requires=(("launcher.load_hook", (True,)),),
+           help="Drag the edges of the window to resize the game's viewport. Minimum 640 × 480."),
+    Option("video.custom_resolution", "Video", "Custom resolution in Video options", "bool", True, hook=True,
+           requires=(("launcher.load_hook", (True,)),),
+           help="Add a windowed Custom entry with width and height fields. Minimum 640 × 480."),
     Option("video.borderless", "Video", "Borderless window", "bool", False, hook=True,
            requires=(("launcher.load_hook", (True,)),),
            help="Draw windowed modes without a title bar or frame; pick the desktop resolution "
@@ -649,12 +656,14 @@ OPTIONS = (
            help="TorqueScript files (comma-separated) the server evaluates in memory at startup "
                 "to add custom rulesets (packages that activate only on their own missions). "
                 "Clients download nothing. Empty loads none."),
-    Option("server.public_address", "Dedicated server", "Public IPv4 address", "text", "",
-           hook=True, advanced=True, requires=(("server.tribesnext_auth", (True,)),),
-           help="The Internet address players connect to. TribesNext clients name the address "
-                "they joined, and the server refuses a login meant for another server. Empty looks "
-                "it up from TribesNext at launch, as TribesNext servers do; if that fails, only "
-                "players on your LAN or using the bind address can join."),
+    Option("server.upnp", "Server hosting", "Forward the hosted UDP port with UPnP", "bool", False,
+           hook=True, requires=(("launcher.load_hook", (True,)),),
+           help="Opt in to Internet exposure for the game UDP port when hosting a dedicated or listen server. "
+                "Uses a temporary mapping on the default router; never acts when you are only playing or browsing."),
+    Option("server.public_address", "Server hosting", "Public IPv4 address", "text", "",
+           hook=True, advanced=True, requires=(("launcher.load_hook", (True,)),),
+           help="Manual public IPv4 override. Empty uses the active UPnP mapping when available, or the "
+                "dedicated server's normal TribesNext lookup. This is not a port-forwarding setting."),
     # Debugging
     Option("debug.trace_connects", "Debugging", "Trace resolver and connect() calls", "bool",
            False, env="T2LAUNCH_TRACE_CONNECTS", advanced=True,
@@ -666,6 +675,7 @@ OPTIONS = (
 # sound, server browser or account login.
 CLIENT_ONLY = frozenset((
     "hook.tribesnext", "hook.tribes_tab", "video.full_redraw", "video.fps_limit", "video.borderless",
+    "video.resizable", "video.custom_resolution",
     "video.vsync", "video.gamma", "video.render_scale", "video.render_resolution", "video.upscaler", "video.hud_full_res", "video.sharpen", "sky.layout", "sky.full_box", "sky.media", "sky.ffmpeg", "sky.stream_audio", "sky.stream_volume", "sky.stream_loop", "sky.stream_fps", "sky.ytdlp", "sky.youtube_height", "sky.face_size", "sky.video_width", "sky.sphere_width", "sky.terminal_width", "sky.terminal_height", "sky.terminal_font", "video.reshade", "video.reshade_preset", "video.reshade_shaders", "video.msaa", "video.anisotropy", "video.mipmaps", "texture.pack_dir", "texture.dump", "texture.dump_dir", "video.mangohud", "video.disable_locked_arrays", "video.software_gl",
     "video.xrandr_modes", "browser.many_bots", "browser.web_links", "net.depot_downloads",
     "net.native_auth", "discord.presence", "discord.app_id", "audio.openal_volume_fix",

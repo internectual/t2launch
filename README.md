@@ -167,7 +167,6 @@ server** section:
   (a nonzero exit or a signal). A clean `quit();`, Ctrl+C, or a fifth crash
   within two minutes stops it.
 - **Let TribesNext players join** (on by default): see below.
-- **Public IPv4 address** (advanced): the Internet address players connect to.
 
 `-dedicated` is added when the profile doesn't have it. The server uses the
 same `~/.loki/tribes2` as the game: it reads `prefs/ServerPrefs.cs`, and on exit
@@ -192,10 +191,33 @@ A player who doesn't finish within 15 seconds is dropped with TribesNext's own
 message. TribesNext clients name the address they connected to, and the server
 refuses a login naming any address other than its public one, its bind address
 or the player's own LAN, as TribesNext servers do. The public address is
-**Public IPv4 address**, or, when that's empty, the one run-game looks up from
-TribesNext (`www.tribesnext.com/whatismyip.php`) at launch. If the lookup fails,
-only LAN players and players using the bind address can join until you set it.
-Clan tags from TribesNext community certificates are not shown.
+**Public IPv4 address**, or, when that's empty, the active UPnP address or the
+one run-game looks up from TribesNext (`www.tribesnext.com/whatismyip.php`) at
+launch. Without a valid public address, only LAN players and players using the
+bind address can join. Clan tags from TribesNext community certificates are
+not shown.
+
+### UPnP for dedicated and listen servers
+
+Under **Hook options → Network → Server hosting**, turn on
+**Forward the hosted UDP port with UPnP**.
+It is off by default. The hook watches the game's actual IPv4 UDP listener.
+It works in a dedicated profile and when you host a multiplayer game from
+the stock client. Browsing, joining, and single-player do not forward any
+ports. You can also use `T2LAUNCH_UPNP=1` if not passing a profile config, or
+`hook_upnp(1)` / `hook_upnp(0)` to change just the running game.
+
+The helper talks only to the IPv4 default gateway. Enable **UPnP IGD Service**
+on DD-WRT and make sure the game's UDP port is permitted by your host
+firewall. It maps that same port on the router, uses a renewable five-minute
+lease, and removes its own mapping when hosting stops or the port changes.
+It does not replace existing mappings, open TCP ports, or request permanent
+rules. A configured **Public IPv4 address** still wins; with it blank,
+`hook_option("server.public_address")` uses the router's WAN IPv4 while the
+lease is active. This does not change the listen client's authentication
+mode, publish a server listing, configure an upstream NAT or bypass a
+firewall. If the router reports a non-public IPv4, the helper leaves the
+port alone.
 
 wonemu's own accounts get GUIDs from 1,000,000,000 up, a range TribesNext
 account GUIDs (in the low millions) never reach, so a wonemu account can't
@@ -1008,6 +1030,16 @@ options bring the parts of it that fit the Linux client:
   `SDL_GL_SwapBuffers` the hook sleeps to an absolute `CLOCK_MONOTONIC`
   deadline; a frame that runs more than one period late restarts the
   schedule rather than rushing to catch up.
+- **Resizable game window** (`video.resizable`, on). Drag the edges in
+  windowed mode. The game updates its viewport after the resize settles,
+  with a `640 × 480` minimum to keep the fixed-size menus usable.
+- **Custom resolution in Video options** (`video.custom_resolution`, on).
+  In the game's **Settings → Video**, clear **Full Screen**, choose
+  **Custom** in **Resolution**, enter **Width** and **Height** in pixels,
+  then **Apply Changes**. The dimensions are independent, so no fixed
+  aspect ratio is imposed. Values below the floor snap to it; fullscreen
+  continues to use the display's supported modes. Both toggles are under
+  **Hook options → Graphics → Video**, for client profiles only.
 - **Borderless window** (`video.borderless`, off). Windowed
   `SDL_SetVideoMode` calls get `SDL_NOFRAME`, and `SDL_VIDEO_CENTERED=1`
   places the window. Choose the desktop resolution for borderless fullscreen.

@@ -15,6 +15,7 @@
 #include <sys/prctl.h>
 #include <sys/un.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <dlfcn.h>
@@ -58,6 +59,7 @@ typedef sdl_rect_t **(*sdl_list_modes_t)(void *format, uint32_t flags);
 #define SDL_FULLSCREEN_FLAG 0x80000000u
 #define SDL_NOFRAME_FLAG 0x00000020u
 #define SDL_OPENGL_FLAG 0x00000002u
+#define SDL_RESIZABLE_FLAG 0x00000010u
 
 /* ── Executables ─────────────────────────────────────────────────────────
  * The hook runs in the Loki #25034 client (tribes2.dynamic) and in its
@@ -176,6 +178,8 @@ static struct hook_option hook_options[] = {
     {"telemetry.shazbot_auto_weapon_slot_test", "0", NULL, 0, "", 0},
     {"telemetry.shazbot_weapon_slot_test_script", "", NULL, 0, "", 0},
     {"video.fps_limit", "0", NULL, 0, "", 0},
+    {"video.resizable", "1", NULL, 0, "", 0},
+    {"video.custom_resolution", "1", NULL, 0, "", 0},
     {"video.borderless", "0", NULL, 0, "", 0},
     {"video.vsync", "1", NULL, 0, "", 0},
     {"video.gamma", "1", NULL, 0, "", 0},
@@ -241,6 +245,7 @@ static struct hook_option hook_options[] = {
     {"ui.client_datablocks", "0", NULL, 0, "", 0},
     {"server.tribesnext_auth", "1", NULL, 0, "", 0},
     {"server.public_address", "", NULL, 0, "", 0},
+    {"server.upnp", "0", "T2LAUNCH_UPNP", 0, "", 0},
     {"server.gametype_script", "", NULL, 0, "", 0},
     {"security.safe_soundpacks", "1", NULL, 0, "", 0},
     {"security.max_soundpack_kbytes", "8192", NULL, 0, "", 0},
@@ -250,6 +255,8 @@ static struct hook_option hook_options[] = {
 static struct { char key[64]; char value[256]; } hook_extra_options[HOOK_EXTRA_OPTION_LIMIT];
 static int hook_extra_option_count;
 static pthread_once_t hook_options_once = PTHREAD_ONCE_INIT;
+static char server_upnp_address[INET_ADDRSTRLEN];
+static char server_discovered_address[INET_ADDRSTRLEN];
 
 static char *trim_space(char *text) {
     while (*text == ' ' || *text == '\t') text++;
@@ -318,8 +325,12 @@ static void load_hook_options(void) {
 static const char *hook_option_str(const char *key) {
     pthread_once(&hook_options_once, load_hook_options);
     for (size_t i = 0; i < HOOK_OPTION_COUNT; i++)
-        if (strcmp(hook_options[i].key, key) == 0)
-            return hook_options[i].set ? hook_options[i].value : hook_options[i].fallback;
+        if (strcmp(hook_options[i].key, key) == 0) {
+            const char *value = hook_options[i].set ? hook_options[i].value : hook_options[i].fallback;
+            if (!*value && strcmp(key, "server.public_address") == 0)
+                return server_upnp_address[0] ? server_upnp_address : server_discovered_address;
+            return value;
+        }
     for (int i = 0; i < hook_extra_option_count; i++)
         if (strcmp(hook_extra_options[i].key, key) == 0) return hook_extra_options[i].value;
     return NULL;
@@ -407,6 +418,8 @@ static char **helper_environment(void) {
     return env;
 }
 
+#include "t2_upnp.h"
+
 static int open_web_link(const char *url) {
     /* xdg-open and the browser are 64-bit; leave the game's loader settings behind. */
     char **env = helper_environment();
@@ -439,6 +452,8 @@ int system(const char *command) {
     if (!real_system) real_system = (int (*)(const char *))next_symbol("system");
     return real_system ? real_system(command) : -1;
 }
+
+#include "t2_video_options.h"
 
 /* Installed whenever the hook runs: helpers the hook itself evaluates, the
  * server-browser repaint, and a provider entry for an empty audio menu. */
@@ -7197,6 +7212,27 @@ static void scale_mouse_event(unsigned char *event, struct render_rect rect, int
     memcpy(event + 6, &y, sizeof(y));
 }
 
+enum { T2L_MIN_WIDTH = 640, T2L_MIN_HEIGHT = 480, T2L_MAX_DIMENSION = 8192 };
+static int hooked_stock_client; /* set only after the native target check */
+static struct {
+    int width, height, queued_w, queued_h, resizable, reconcile, applying;
+    struct timespec event_at;
+} resize_video;
+static void resize_video_tick(void);
+
+static int window_resize_event(const unsigned char *event) {
+    if (!resize_video.resizable || event[0] != 16) return 0; /* SDL_VIDEORESIZE */
+    int width, height;
+    memcpy(&width, event + 4, sizeof width);
+    memcpy(&height, event + 8, sizeof height);
+    if (width > 0 && height > 0) {
+        resize_video.queued_w = width;
+        resize_video.queued_h = height;
+        clock_gettime(CLOCK_MONOTONIC, &resize_video.event_at);
+    }
+    return 1;  /* stock ignores this event; apply the final size on the game thread */
+}
+
 static int sky_key_event(const unsigned char *event);   /* t2_sky.h: 1 = the event was consumed */
 
 int SDL_PollEvent(void *event) {
@@ -7204,7 +7240,7 @@ int SDL_PollEvent(void *event) {
     if (!real_poll_event) real_poll_event = (int (*)(void *))next_symbol("SDL_PollEvent");
     if (!real_poll_event) return 0;
     int pending = real_poll_event(event);
-    while (pending && event && sky_key_event((const unsigned char *)event)) pending = real_poll_event(event);
+    while (pending && event && (window_resize_event(event) || sky_key_event(event))) pending = real_poll_event(event);
     if (pending && event) reshade_key_event((const unsigned char *)event);
     if (pending && event && rt.active && rt.scaling)
         scale_mouse_event((unsigned char *)event, rt.rect, rt.real_h, rt.game_w, rt.game_h);
@@ -9365,6 +9401,7 @@ void SDL_GL_SwapBuffers(void) {
         register_hook_commands();
     if (on_game_thread) render_modifiers_tick();
     if (on_game_thread) sky_views_tick();
+    if (on_game_thread && registered) { upnp_host_tick(); resize_video_tick(); }
     if (!registered || !Con__evaluate ||
         !game_main_thread_known ||
         !pthread_equal(pthread_self(), game_main_thread)) {
@@ -9421,6 +9458,11 @@ void SDL_GL_SwapBuffers(void) {
         if (hook_option_bool("video.reshade") && hook_option_bool("hook.console_commands"))
             Con__evaluate(reshade_dialog_script, 0, "t2launch/reshade_dialog.cs", 0);
         core_runtime_installed = 1;
+        if (hooked_stock_client && (hook_option_bool("video.resizable") || hook_option_bool("video.custom_resolution"))) {
+            if (hook_option_bool("video.custom_resolution"))
+                Con__evaluate("$T2L::CustomVideo = 1;", 0, NULL, 0);
+            Con__evaluate(video_options_script, 0, "t2launch/video_options.cs", 0);
+        }
     }
     if (!target->dedicated && hook_option_bool("telemetry.shazbot") &&
         hook_option_bool("hook.console_commands") && !shazbot_hud_runtime_script_loaded) {
@@ -9620,6 +9662,7 @@ static void server_tick(void) {
     if (!registered)
         register_hook_commands();
     render_modifiers_tick();
+    if (registered) upnp_host_tick();
     if (!registered || !hook_option_bool("hook.console_commands")) return;
     if (!core_installed) {
         Con__evaluate(server_core_script, 0, "t2launch/server.cs", 0);
@@ -9687,6 +9730,9 @@ static struct {
     int (*QueryTree)(void *, unsigned long, unsigned long *, unsigned long *, unsigned long **, unsigned *);
     int (*GetWindowAttributes)(void *, unsigned long, void *);
     int (*MoveWindow)(void *, unsigned long, int, int);
+    int (*ResizeWindow)(void *, unsigned long, unsigned int, unsigned int);
+    int (*GetWMNormalHints)(void *, unsigned long, void *, long *);
+    void (*SetWMNormalHints)(void *, unsigned long, void *);
     int (*Flush)(void *);
     int (*Free)(void *);
 } xlib;
@@ -9697,8 +9743,24 @@ static int resolve_xlib(void) {
     *(void **)&xlib.QueryTree = dlsym(RTLD_DEFAULT, "XQueryTree");
     *(void **)&xlib.GetWindowAttributes = dlsym(RTLD_DEFAULT, "XGetWindowAttributes");
     *(void **)&xlib.MoveWindow = dlsym(RTLD_DEFAULT, "XMoveWindow");
+    *(void **)&xlib.ResizeWindow = dlsym(RTLD_DEFAULT, "XResizeWindow");
+    *(void **)&xlib.GetWMNormalHints = dlsym(RTLD_DEFAULT, "XGetWMNormalHints");
+    *(void **)&xlib.SetWMNormalHints = dlsym(RTLD_DEFAULT, "XSetWMNormalHints");
     *(void **)&xlib.Flush = dlsym(RTLD_DEFAULT, "XFlush");
     *(void **)&xlib.Free = dlsym(RTLD_DEFAULT, "XFree");
+    if (!xlib.QueryTree || !xlib.SetWMNormalHints) {
+        void *library = dlopen("libX11.so.6", RTLD_LAZY | RTLD_LOCAL);
+        if (library) {
+            *(void **)&xlib.QueryTree = dlsym(library, "XQueryTree");
+            *(void **)&xlib.GetWindowAttributes = dlsym(library, "XGetWindowAttributes");
+            *(void **)&xlib.MoveWindow = dlsym(library, "XMoveWindow");
+            *(void **)&xlib.ResizeWindow = dlsym(library, "XResizeWindow");
+            *(void **)&xlib.GetWMNormalHints = dlsym(library, "XGetWMNormalHints");
+            *(void **)&xlib.SetWMNormalHints = dlsym(library, "XSetWMNormalHints");
+            *(void **)&xlib.Flush = dlsym(library, "XFlush");
+            *(void **)&xlib.Free = dlsym(library, "XFree");
+        }
+    }
     if (!xlib.QueryTree || !xlib.GetWindowAttributes || !xlib.MoveWindow || !xlib.Flush || !xlib.Free)
         return 0;
     xlib.state = 1;
@@ -9743,6 +9805,80 @@ static void move_windowed_window(void) {
     fprintf(stderr, "[t2_hook] Windowed position restored to %d,%d\n", windowed_x, windowed_y);
 }
 
+/* XSizeHints ABI (no optional X11 development headers required). */
+struct t2_xsize_hints {
+    long flags;
+    int x, y, width, height, min_w, min_h, max_w, max_h, inc_w, inc_h;
+    struct { int x, y; } min_aspect, max_aspect;
+    int base_w, base_h, gravity;
+};
+
+static void set_window_size_floor(void) {
+    sdl_syswm_info_t info;
+    if (!sdl_wm_window(&info) || !resolve_xlib() || !xlib.SetWMNormalHints) {
+        if (getenv("T2LAUNCH_RESIZE_TRACE")) fprintf(stderr, "[t2_hook] no SDL WM window for size hints\n");
+        return;
+    }
+    if (getenv("T2LAUNCH_RESIZE_TRACE")) fprintf(stderr, "[t2_hook] size hints window=%lu native=%lu\n", info.wmwindow, info.window);
+    const long PMinSize = 1L << 4, PMaxSize = 1L << 5, PAspect = 1L << 7;
+    struct t2_xsize_hints hints = {0};
+    long supplied = 0;
+    if (info.lock_func) info.lock_func();
+    if (xlib.GetWMNormalHints)
+        xlib.GetWMNormalHints(info.display, info.wmwindow, &hints, &supplied);
+    hints.flags = (hints.flags & ~(PMaxSize | PAspect)) | PMinSize;
+    hints.min_w = T2L_MIN_WIDTH;
+    hints.min_h = T2L_MIN_HEIGHT;
+    xlib.SetWMNormalHints(info.display, info.wmwindow, &hints);
+    xlib.Flush(info.display);
+    if (info.unlock_func) info.unlock_func();
+}
+
+static void resize_window_bounds(int *width, int *height) {
+    if (*width < T2L_MIN_WIDTH) *width = T2L_MIN_WIDTH;
+    if (*height < T2L_MIN_HEIGHT) *height = T2L_MIN_HEIGHT;
+    if (*width > T2L_MAX_DIMENSION) *width = T2L_MAX_DIMENSION;
+    if (*height > T2L_MAX_DIMENSION) *height = T2L_MAX_DIMENSION;
+    if (*width * *height > 33554432) *height = 33554432 / *width;
+}
+
+static void restore_resize_window(int width, int height) {
+    sdl_syswm_info_t info;
+    if (!sdl_wm_window(&info) || !resolve_xlib() || !xlib.ResizeWindow) return;
+    if (info.lock_func) info.lock_func();
+    xlib.ResizeWindow(info.display, info.wmwindow, (unsigned)width, (unsigned)height);
+    xlib.Flush(info.display);
+    if (info.unlock_func) info.unlock_func();
+}
+
+static void resize_video_tick(void) {
+    if (!resize_video.queued_w || resize_video.applying || !Con__evaluate) return;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const int64_t elapsed = ((int64_t)now.tv_sec - resize_video.event_at.tv_sec) * 1000
+        + (now.tv_nsec - resize_video.event_at.tv_nsec) / 1000000;
+    if (elapsed < 130) return; /* don't reload the GL context for every step of a drag */
+    int w = resize_video.queued_w, h = resize_video.queued_h;
+    const int force = resize_video.reconcile;
+    resize_video.queued_w = resize_video.queued_h = resize_video.reconcile = 0;
+    const int raw_w = w, raw_h = h;
+    resize_window_bounds(&w, &h);
+    if (force || (w != resize_video.width || h != resize_video.height)) {
+        if (!resize_video.resizable && !force) return;
+        char script[256];
+        snprintf(script, sizeof script,
+            "setScreenMode(%d,%d,getWord($pref::Video::resolution,2),$pref::Video::fullScreen);"
+            "if ($T2L::CustomVideo && isObject(OptionsDlg) && OptionsDlg.isAwake()) t2launch_videoSelectCurrent();", w, h);
+        resize_video.applying = 1;
+        Con__evaluate(script, 0, "t2launch/window_resize.cs", 0);
+        resize_video.applying = 0;
+    }
+    /* WM hints keep normal drags above the floor. This also handles WMs
+       that ignore hints and restores a refused programmatic resize. */
+    if (resize_video.resizable && (raw_w != resize_video.width || raw_h != resize_video.height))
+        restore_resize_window(resize_video.width, resize_video.height);
+}
+
 void *SDL_SetVideoMode(int width, int height, int bpp, uint32_t flags) {
     static int have_mode;
     static uint32_t last_flags;
@@ -9750,6 +9886,13 @@ void *SDL_SetVideoMode(int width, int height, int bpp, uint32_t flags) {
         real_sdl_set_video_mode = (sdl_set_video_mode_t)next_symbol(
             "SDL_SetVideoMode");
     if (!real_sdl_set_video_mode) return NULL;
+    const int may_resize = hooked_stock_client && (flags & SDL_OPENGL_FLAG)
+        && !(flags & SDL_FULLSCREEN_FLAG) && hook_option_bool("video.resizable");
+    const int use_floor = hooked_stock_client && (flags & SDL_OPENGL_FLAG) &&
+        (hook_option_bool("video.resizable") || hook_option_bool("video.custom_resolution"));
+    const int original_w = width, original_h = height;
+    if (use_floor && width > 0 && height > 0) resize_window_bounds(&width, &height);
+    if (may_resize) flags |= SDL_RESIZABLE_FLAG;
     if (!(flags & SDL_FULLSCREEN_FLAG) && hook_option_bool("video.borderless"))
         flags |= SDL_NOFRAME_FLAG;
     /* video.render_scale: a fullscreen below the native size opens at the
@@ -9795,6 +9938,23 @@ void *SDL_SetVideoMode(int width, int height, int bpp, uint32_t flags) {
     if (surface) {
         have_mode = 1;
         last_flags = flags;
+        resize_video.width = width;
+        resize_video.height = height;
+        resize_video.resizable = may_resize;
+        resize_video.queued_w = resize_video.queued_h = resize_video.reconcile = 0;
+        if (may_resize) set_window_size_floor();
+        if (getenv("T2LAUNCH_RESIZE_TRACE")) {
+            uint32_t surface_flags;
+            memcpy(&surface_flags, surface, sizeof surface_flags);
+            fprintf(stderr, "[t2_hook] mode request flags=%08x surface=%08x stock=%d resize=%d\n",
+                (unsigned)flags, (unsigned)surface_flags, hooked_stock_client, may_resize);
+        }
+        if (!resize_video.applying && (original_w != width || original_h != height)) {
+            resize_video.reconcile = 1;
+            resize_video.queued_w = width;
+            resize_video.queued_h = height;
+            clock_gettime(CLOCK_MONOTONIC, &resize_video.event_at);
+        }
     }
     if (surface && vsync_requested >= 0) vsync_reapply = 1;
     if (surface) {
@@ -10526,23 +10686,21 @@ static const unsigned char server_lan_check_original[] =
 static const unsigned char server_ping_query_skip_original[] = {0x0f, 0x85, 0x30, 0x02, 0x00, 0x00};
 static const unsigned char server_info_query_skip_original[] = {0x0f, 0x85, 0xfb, 0x05, 0x00, 0x00};
 
-/* Without a configured public address, use the one run-game looked up from
-   TribesNext (T2LAUNCH_DETECTED_PUBLIC_ADDRESS). */
-static void use_detected_public_address(void) {
-    const char *configured = hook_option_str("server.public_address");
+/* The launcher lookup is a fallback, not a manual override. An active IGD
+   lease can provide a better IPv4 and losing it restores the fallback. */
+static void init_server_public_address(void) {
     const char *detected = getenv("T2LAUNCH_DETECTED_PUBLIC_ADDRESS");
     struct in_addr address;
-    if (configured && configured[0]) {
-        fprintf(stderr, "[t2_hook] TribesNext logins must name %s, a bind address or the player's LAN\n",
-                configured);
-    } else if (detected && inet_pton(AF_INET, detected, &address) == 1) {
-        store_hook_option("server.public_address", detected);
-        fprintf(stderr, "[t2_hook] TribesNext logins must name %s (looked up), a bind address or the "
-                "player's LAN\n", detected);
-    } else {
-        fprintf(stderr, "[t2_hook] Public address unknown: TribesNext players can join only from the LAN "
-                "or through a bind address; set the server's public IPv4 address\n");
-    }
+    if (detected && inet_pton(AF_INET, detected, &address) == 1)
+        inet_ntop(AF_INET, &address, server_discovered_address, sizeof server_discovered_address);
+}
+
+static void report_server_public_address(void) {
+    const char *effective = hook_option_str("server.public_address");
+    if (effective && *effective)
+        fprintf(stderr, "[t2_hook] TribesNext logins must name %s, a bind address or the player's LAN\n", effective);
+    else
+        fprintf(stderr, "[t2_hook] Public address unknown until detected or configured\n");
 }
 
 static int install_server_tribesnext_auth(void) {
@@ -11130,6 +11288,17 @@ static const char *crc_refresh_cb(void *obj, S32 argc, const char **argv) {
     fprintf(stderr, "[t2_hook] CRC challenge refreshed: %08x %08x -> %08x %08x\n", before0, before1,
             *(unsigned *)(uintptr_t)CRC_CHALLENGE_WORD0, *(unsigned *)(uintptr_t)CRC_CHALLENGE_WORD1);
     return "ok";
+}
+
+static const char *hook_upnp_cb(void *obj, S32 argc, const char **argv) {
+    (void)obj;
+    if (argc == 2) {
+        if (strcmp(argv[1], "0") != 0 && strcmp(argv[1], "1") != 0) return "expected 0 or 1";
+        store_hook_option("server.upnp", argv[1]);
+        if (argv[1][0] == '0') stop_upnp_worker();
+        else upnp_retry = 0;
+    }
+    return hook_option_bool("server.upnp") ? "1" : "0";
 }
 
 /* ── Live render settings (console) ─────────────────────────────────────
@@ -11860,6 +12029,7 @@ static int register_hook_commands(void) {
     }
     Con__addMethodS(NULL, "hook_option", hook_option_cb,
         "hook_option <key> - value of a T2Launch hook option", 2, 2);
+    Con__addMethodS(NULL, "hook_upnp", hook_upnp_cb, "hook_upnp([0|1]) - query or toggle hosting UPnP for this session", 1, 2);
     if (target->dedicated)
         Con__addMethodS(NULL, "t2launch_refreshCrcChallenge", crc_refresh_cb,
             "t2launch_refreshCrcChallenge() - recompute the CRC challenge the server expects (after a script defines shape datablocks)", 1, 1);
@@ -12034,6 +12204,9 @@ static void __attribute__((constructor)) init(void) {
         if (!install_won_verifier() || !redirect_won_bootstrap()) _exit(1);
     }
     pthread_once(&hook_options_once, load_hook_options);
+    hooked_stock_client = !target->dedicated;
+    init_server_public_address();
+    verify_upnp_game_socket();
     /* Before main() calibrates or reads the timer, so game time never jumps. */
     if (hook_option_bool("runtime.monotonic_clock")) install_monotonic_clock();
     if (hook_option_bool("net.packet_limits")) install_net_packet_limits();
@@ -12046,7 +12219,7 @@ static void __attribute__((constructor)) init(void) {
         setvbuf(stdout, NULL, _IOLBF, 0);
         if (hook_option_bool("server.tribesnext_auth") && hook_option_bool("hook.console_commands")) {
             install_server_tribesnext_auth();
-            use_detected_public_address();
+            report_server_public_address();
         }
         fprintf(stderr, "[t2_hook] Console command registration deferred to the server's main loop\n");
         return;
