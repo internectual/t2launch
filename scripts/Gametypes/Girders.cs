@@ -103,7 +103,7 @@ $Gir::BackY = 4;                      // the backdrop sits well behind everythin
 $Gir::TickMs = 32;
 $Gir::Park = "0 -300 316";            // unused barrels and lances wait behind the camera: in scope (so the client has them) but out
                                      // of sight; far away they would never be sent
-$Gir::HighFile = "prefs/girHighScores.cs";   // the server's saved high-score table (in its prefs folder)
+$Gir::HighFile = "prefs/girdersHighScores.cs";   // the server's saved high-score table (in its prefs folder)
 $Gir::HighCount = 10;
 
 // ---------------------------------------------------------------------------------------------------------
@@ -515,20 +515,17 @@ function girBuildStage(%cl)
    for (%k = 0; %k < $Gir::Girders; %k++)
       for (%j = 0; %j < $Gir::SegN[%s, %k]; %j++)
          girMakeSeg(%cl, %k, %j);
-   // the ladders, as the mission file's: two poles (21 tall, 1.5 across) and three rungs, each two halves of a pole lying on
-   // its side, turned opposite ways to meet in the middle
+   // the ladders, as the mission file's: the girders' container thinned to two rails and three rungs (the game has no pole
+   // model)
    %h = $Gir::GirderGap - $Gir::Thick;
    for (%j = 0; %j < $Gir::Ladders[%s]; %j++)
    {
       %x = %bx + $Gir::LU[%s, %j];
       %z0 = %z + $Gir::PV[$Gir::LK[%s, %j]];
-      girStatic(%g, "silver_pole.dts", %x - 0.55, $Gir::LadderY, %z0, "1 0 0 0", 0.1, 0.1, %h / 21);
-      girStatic(%g, "silver_pole.dts", %x + 0.55, $Gir::LadderY, %z0, "1 0 0 0", 0.1, 0.1, %h / 21);
+      girStatic(%g, "stackable1l.dts", %x - 0.55, $Gir::LadderY, %z0, "1 0 0 0", 0.2 / 5.1, 0.2 / 2.1, %h / 2.05);
+      girStatic(%g, "stackable1l.dts", %x + 0.55, $Gir::LadderY, %z0, "1 0 0 0", 0.2 / 5.1, 0.2 / 2.1, %h / 2.05);
       for (%r = 1; %r <= 3; %r++)
-      {
-         girStatic(%g, "silver_pole.dts", %x, $Gir::LadderY, %z0 + %r * %h / 4, "0 1 0 90", 0.07, 0.07, 0.55 / 21);
-         girStatic(%g, "silver_pole.dts", %x, $Gir::LadderY, %z0 + %r * %h / 4, "0 1 0 -90", 0.07, 0.07, 0.55 / 21);
-      }
+         girStatic(%g, "stackable1l.dts", %x, $Gir::LadderY, %z0 + %r * %h / 4 - 0.075, "1 0 0 0", 1.3 / 5.1, 0.15 / 2.1, 0.15 / 2.05);
    }
    girStatic(%g, "stackable2m.dts", %bx + $Gir::DrumU, 0, %z + $Gir::GirderV0, "1 0 0 0", 1.4, 1.4, 1.5);
 }
@@ -1494,6 +1491,8 @@ function girHighLoad()
    $Gir::HighLoaded = true;
    if (isFile($Gir::HighFile))
       exec($Gir::HighFile);
+   else if (isFile("prefs/girHighScores.cs"))
+      exec("prefs/girHighScores.cs");   // the first night's table, under a misspelt name; saved under the right one from now on
    if ($GirHigh::Count $= "")
       $GirHigh::Count = 0;
 }

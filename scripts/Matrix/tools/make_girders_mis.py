@@ -19,6 +19,8 @@ V0 = 1.0
 THICK = 0.6
 LADDERS = [(0, -9), (0, 4), (1, -6), (1, 8), (2, -7), (2, 4), (3, -4), (3, 9), (4, -8), (4, 6), (5, -1)]
 LADDER_Y = 1.6
+RAIL = 0.2                   # ladder rail and rung thickness
+RUNG = 0.15
 BARRELS = 7
 PARK = (0, -300, 316)       # behind the camera: in scope but out of sight
 
@@ -45,15 +47,14 @@ def main() -> None:
         for j, (k, u) in enumerate(LADDERS):
             z0 = Z0 + V0 + k * GAP
             h = GAP - THICK
+            # the same cargo container as the girders (origin at the bottom centre), thinned to two rails and three rungs
+            # (the game has no pole model)
             for side in (-0.55, 0.55):
-                # a pole is 21 tall and 1.5 across
-                parts.append(obj(f"GirP_{seat}_{j}_{int(side > 0)}", "silver_pole.dts", (bx + u + side, LADDER_Y, z0), "1 0 0 0",
-                                 (0.1, 0.1, h / 21)))
+                parts.append(obj(f"GirP_{seat}_{j}_{int(side > 0)}", "stackable1l.dts", (bx + u + side, LADDER_Y, z0), "1 0 0 0",
+                                 (RAIL / 5.1, RAIL / 2.1, h / 2.05)))
             for r in (1, 2, 3):
-                # a rung is a pole lying on its side; two halves turned opposite ways meet in the middle
-                for d, deg in ((0, 90), (1, -90)):
-                    parts.append(obj(f"GirR_{seat}_{j}_{r}_{d}", "silver_pole.dts", (bx + u, LADDER_Y, z0 + r * h / 4),
-                                     f"0 1 0 {deg}", (0.07, 0.07, 0.55 / 21)))
+                parts.append(obj(f"GirR_{seat}_{j}_{r}", "stackable1l.dts", (bx + u, LADDER_Y, z0 + r * h / 4 - RUNG / 2), "1 0 0 0",
+                                 (1.3 / 5.1, RUNG / 2.1, RUNG / 2.05)))
         parts.append(obj(f"GirD_{seat}", "stackable2m.dts", (bx - 13.2, 0, Z0 + V0), "1 0 0 0", (1.4, 1.4, 1.5)))
     end = text.rindex("};")
     OUTPUT.write_text(text[:end] + "".join(parts) + text[end:])
