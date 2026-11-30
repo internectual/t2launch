@@ -9,6 +9,12 @@
 // mouse can still turn the view until the server turns it back.
 //
 // Triggers (fire, alt-fire, jump, jet, throw) reach the games through Armor::onTrigger, with presses and releases.
+//
+// Rail view (retroAttachRail, opt-in per game): the control chain from Matrix Side Scroll. The client controls a second,
+// hidden Player (the rail) that only supplies the eye point; the rail's own control object is the seated player, so the
+// stock moves (keys and mouse) reach the seated player and never the view. The mouse can no longer turn the view, and the
+// seated player can stand anywhere out of sight. With the dedicated hook's t2launch_getArcadePad the keys are read
+// straight from the last stock Move (no velocity sniffing, no hold window); without it they are read from the velocity.
 // Keys come back as a mask: 1 forward, 2 back, 4 strafe left, 8 strafe right.
 
 $Retro::Speed = 0.06;                // the patched armors' top speed in every direction, metres/second
@@ -20,9 +26,18 @@ $Retro::YawEps = 0.02;               // radians of turn before the view is put b
 $Retro::FloorSize = 8;
 $Retro::Debug = 0;
 // A second PlayerData datablock makes the server drop every client about twelve seconds after it joins, so the
-// stock light armors are changed in place instead; player.cs recreates them from scratch on the next CreateServer,
-// which undoes this.
+// stock light armors are changed in place instead. The games that read keys from the creep need it, and so do the
+// rail games: their view does not move, but a seated player with stock values runs, jumps and jets out of sight and
+// its footsteps and jet sound are heard. So the armors crawl only while an arcade mission is loaded and are put back
+// for every other mission (ordinary maps). Clients receive datablocks while a mission
+// loads, so the switch happens in loadMission, before they are sent. player.cs recreates the armors on the next
+// CreateServer.
 $Retro::Armors = "LightMaleHumanArmor LightFemaleHumanArmor LightMaleBiodermArmor";
+$Retro::ArmorFields = "maxForwardSpeed maxBackwardSpeed maxSideSpeed maxUnderwaterForwardSpeed maxUnderwaterBackwardSpeed"
+   @ " maxUnderwaterSideSpeed jumpForce jetForce underwaterJetForce minJumpEnergy minJetEnergy minLookAngle maxLookAngle"
+   @ " maxFreelookAngle minImpactSpeed";
+$Retro::CrawlMissions = "MatrixTron MatrixSnake MatrixPong MatrixBreakout MatrixInvaders MatrixGalaga MatrixGalagaReal"
+   @ " MatrixPacman MatrixFrogger MatrixDonkey MatrixSideScroll MatrixTetris";
 
 // datablocks are deleted by DestroyServer, so this runs at install and again after every CreateServer
 function retroDatablocks()
@@ -30,31 +45,51 @@ function retroDatablocks()
    if (!isObject(RetroFloor))
       eval("datablock ForceFieldBareData(RetroFloor) : defaultSolidFieldBare { framesPerSec = 1; numFrames = 1; scrollSpeed = 0;"
          @ " baseTranslucency = 0.01; needsNoPower = true; };");
-   if ($Retro::Patched)
+}
+
+function retroNeedsCrawl(%mission)
+{
+   return %mission !$= "" && strstr(" " @ $Retro::CrawlMissions @ " ", " " @ %mission @ " ") >= 0;
+}
+
+// make the light armors crawl for a crawl mission, or put back their stock values for any other mission
+function retroArmorsFor(%mission)
+{
+   %crawl = retroNeedsCrawl(%mission);
+   if (%crawl == $Retro::Patched)
       return;
-   %s = $Retro::Speed;
    for (%i = 0; %i < getWordCount($Retro::Armors); %i++)
    {
       %a = getWord($Retro::Armors, %i);
       if (!isObject(%a))
          continue;
-      %a.maxForwardSpeed = %s;
-      %a.maxBackwardSpeed = %s;
-      %a.maxSideSpeed = %s;
-      %a.maxUnderwaterForwardSpeed = %s;
-      %a.maxUnderwaterBackwardSpeed = %s;
-      %a.maxUnderwaterSideSpeed = %s;
-      %a.jumpForce = 0;
-      %a.jetForce = 0;
-      %a.underwaterJetForce = 0;
-      %a.minJumpEnergy = 99999;
-      %a.minJetEnergy = 99999;
-      %a.minLookAngle = 0;
-      %a.maxLookAngle = 0;
-      %a.maxFreelookAngle = 0;
-      %a.minImpactSpeed = 99999;
+      for (%f = 0; %f < getWordCount($Retro::ArmorFields); %f++)
+      {
+         %field = getWord($Retro::ArmorFields, %f);
+         // fields named at run time go through eval
+         if (%crawl)
+         {
+            eval("$Retro::Orig[\"" @ %a @ "\", \"" @ %field @ "\"] = " @ %a @ "." @ %field @ ";");
+            eval(%a @ "." @ %field @ " = " @ retroCrawlValue(%field) @ ";");
+         }
+         else if ($Retro::Orig[%a, %field] !$= "")
+            eval(%a @ "." @ %field @ " = " @ $Retro::Orig[%a, %field] @ ";");
+      }
    }
-   $Retro::Patched = true;
+   $Retro::Patched = %crawl;
+   echo("Retro: light armors " @ (%crawl ? "crawl" : "stock") @ " for " @ %mission);
+}
+
+function retroCrawlValue(%field)
+{
+   switch$ (%field)
+   {
+      case "jumpForce" or "jetForce" or "underwaterJetForce" or "minLookAngle" or "maxLookAngle" or "maxFreelookAngle":
+         return 0;
+      case "minJumpEnergy" or "minJetEnergy" or "minImpactSpeed":
+         return 99999;
+   }
+   return $Retro::Speed;
 }
 
 // Put a client's player at (%x, %y) with its eye at height %zEye, facing +Y, and give it control. The player must
@@ -85,8 +120,61 @@ function retroAttach(%cl, %x, %y, %zEye)
    return true;
 }
 
+// Seat a client with a rail view: its eye at (%x, %y, %zEye) facing +Y, the seated player parked at (%px, %py, %pzEye).
+// Every seated client needs its own %x/%y spot (two rails on one spot would push each other) and its own parking spot.
+// Calling it again moves the view and the parking spot.
+function retroAttachRail(%cl, %x, %y, %zEye, %px, %py, %pzEye)
+{
+   if (!retroAttach(%cl, %px, %py, %pzEye))
+      return false;
+   %zFeet = %zEye - $Retro::Eye;
+   if (isObject(%cl.retroRailFloor))
+      %cl.retroRailFloor.delete();
+   %half = 1.5;
+   %cl.retroRailFloor = new ForceFieldBare() {
+      dataBlock = RetroFloor;
+      position = (%x - %half) SPC (%y - %half) SPC (%zFeet - 1);
+      rotation = "1 0 0 0";
+      scale = (%half * 2) SPC (%half * 2) SPC 1;
+   };
+   MissionCleanup.add(%cl.retroRailFloor);
+   if (!isObject(%cl.retroRail))
+   {
+      %cl.retroRail = new Player() { dataBlock = LightMaleHumanArmor; };
+      MissionCleanup.add(%cl.retroRail);
+   }
+   %cl.retroRailAnchor = %x SPC %y SPC (%zFeet + 0.05);
+   %cl.retroRail.setTransform(%cl.retroRailAnchor SPC "0 0 1 0");
+   %cl.retroRail.setVelocity("0 0 0");
+   %cl.retroRail.startFade(0, 0, true);
+   retroChain(%cl);
+   return true;
+}
+
+// keep the client looking through its rail while the seated player takes the moves
+function retroChain(%cl)
+{
+   %rail = %cl.retroRail;
+   if (%cl.getControlObject() != %rail)
+      %cl.setControlObject(%rail);
+   if (%rail.getControlObject() != %cl.player)
+      %rail.setControlObject(%cl.player);
+}
+
 function retroDetach(%cl)
 {
+   if (isObject(%cl.retroRail))
+   {
+      %cl.retroRail.setControlObject(0);
+      if (isObject(%cl.player))
+         %cl.setControlObject(%cl.player);
+      %cl.retroRail.delete();
+   }
+   if (isObject(%cl.retroRailFloor))
+      %cl.retroRailFloor.delete();
+   %cl.retroRail = "";
+   %cl.retroRailFloor = "";
+   %cl.retroRailAnchor = "";
    if (isObject(%cl.retroFloor))
       %cl.retroFloor.delete();
    %cl.retroFloor = "";
@@ -101,8 +189,37 @@ function retroPad(%cl)
    %pl = %cl.player;
    if (!isObject(%pl) || %cl.retroAnchor $= "")
       return 0;
-   if (%cl.getControlObject() != %pl)
+   %rail = isObject(%cl.retroRail);
+   if (%rail)
+   {
+      retroChain(%cl);
+      // the rail takes no moves, but put it back if anything has pushed or turned it
+      %t = %cl.retroRail.getTransform();
+      if (mAbs(getWord(%t, 6)) > $Retro::YawEps || VectorDist(getWords(%t, 0, 2), %cl.retroRailAnchor) > 0.05)
+      {
+         %cl.retroRail.setTransform(%cl.retroRailAnchor SPC "0 0 1 0");
+         %cl.retroRail.setVelocity("0 0 0");
+      }
+   }
+   else if (%cl.getControlObject() != %pl)
       %cl.setControlObject(%pl);
+   if (%rail && $T2Launch::ArcadePad)
+   {
+      // the last stock Move the seated player received: strafe axis, forward axis, trigger flags
+      %pad = %pl.t2launch_getArcadePad();
+      %ax = getWord(%pad, 0);
+      %ay = getWord(%pad, 1);
+      %mask = 0;
+      if (%ay > 0.3) %mask = %mask | 1;
+      if (%ay < -0.3) %mask = %mask | 2;
+      if (%ax < -0.3) %mask = %mask | 4;
+      if (%ax > 0.3) %mask = %mask | 8;
+      %pl.setVelocity("0 0 0");
+      %t = %pl.getTransform();
+      if (VectorDist(getWords(%t, 0, 2), %cl.retroAnchor) > 0.5)
+         %pl.setTransform(%cl.retroAnchor SPC "0 0 1 0");
+      return %mask;
+   }
    %v = %pl.getVelocity();
    %vx = getWord(%v, 0);
    %vy = getWord(%v, 1);
@@ -161,9 +278,17 @@ package T2LaunchRetroBoot
 {
    function CreateServer(%mission, %missionType)
    {
-      Parent::CreateServer(%mission, %missionType);
+      // player.cs recreates the armors with their stock values
       $Retro::Patched = false;
+      Parent::CreateServer(%mission, %missionType);
       retroDatablocks();
+      retroArmorsFor($CurrentMission);
+   }
+
+   function loadMission(%missionName, %missionType, %firstMission)
+   {
+      retroArmorsFor(%missionName);
+      Parent::loadMission(%missionName, %missionType, %firstMission);
    }
 };
 

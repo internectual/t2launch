@@ -11990,6 +11990,27 @@ static const char *arcade_move_cb(void *obj, S32 argc, const char **argv) {
     return value;
 }
 
+/* The same cached Move as a d-pad for the server gametypes: lateral and
+   forward axes, then the six trigger flags (fire, alt-fire, jump, jet,
+   grenade, mine). Torque's Move keeps x/y at +0x18/+0x1c, freeLook at
+   +0x38 and trigger[6] at +0x39. */
+static const char *arcade_pad_cb(void *obj, S32 argc, const char **argv) {
+    (void)argc;
+    (void)argv;
+    if (!obj || target != &game_targets[1]) return "0 0 0 0 0 0 0 0";
+    const unsigned char *move = (const unsigned char *)obj + 0x894;
+    float x, y;
+    memcpy(&x, move + 0x18, sizeof x);
+    memcpy(&y, move + 0x1c, sizeof y);
+    if (!isfinite(x) || x < -1.0f || x > 1.0f) x = 0;
+    if (!isfinite(y) || y < -1.0f || y > 1.0f) y = 0;
+    static char value[64];
+    snprintf(value, sizeof value, "%.6g %.6g %d %d %d %d %d %d", (double)x, (double)y,
+             move[0x39] != 0, move[0x3a] != 0, move[0x3b] != 0,
+             move[0x3c] != 0, move[0x3d] != 0, move[0x3e] != 0);
+    return value;
+}
+
 static int register_hook_commands(void) {
     if (registered) return 1;
     uint32_t table_size = 0;
@@ -12041,7 +12062,9 @@ static int register_hook_commands(void) {
         if (memcmp((const void *)0x0823F962, move_copy, sizeof move_copy) == 0) {
             Con__addMethodS("Player", "t2launch_getArcadeMove", arcade_move_cb,
                 "player.t2launch_getArcadeMove() - last stock lateral axis, jump and jet inputs", 2, 2);
-            Con__evaluate("$T2Launch::ArcadeMove = 1;", 0, NULL, 0);
+            Con__addMethodS("Player", "t2launch_getArcadePad", arcade_pad_cb,
+                "player.t2launch_getArcadePad() - last stock strafe and forward axes, then the six trigger flags", 2, 2);
+            Con__evaluate("$T2Launch::ArcadeMove = 1; $T2Launch::ArcadePad = 1;", 0, NULL, 0);
         }
     }
     Con__addMethodS(NULL, "dumpConsoleConstructor", dump_console_constructor_cb,

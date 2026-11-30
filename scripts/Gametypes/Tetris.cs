@@ -3,20 +3,28 @@
 // The package is active only while $CurrentMission is MatrixTetris.
 //
 // Rules follow the modern guideline: 10x20 board, SRS rotation and wall kicks, 7-bag, hold, ghost piece,
-// lock delay, soft/hard drop scoring, T-spins, back-to-back, combos. Every player gets a board in a row;
-// line clears send garbage to a random opponent.
+// lock delay, soft/hard drop scoring, T-spins, back-to-back, combos.
+//
+// Two players: the first two seats play a versus match side by side in one shared view. Both get the same piece
+// sequence, line clears send garbage to the opponent, a top-out loses the round, first to $Tet::VsRounds wins the
+// match and a new one starts. Further players get solo boards beyond the pair (their garbage goes to each other).
+// A lone player plays solo with the view centred on their own board.
+//
+// Block styles, all non-animated force fields: "3d" (cubes with depth) or "2d" (flat tiles). $Tet::Style is the
+// default; the beacon key (stock B) or the mine key switches your own board.
 //
 // Controls (stock keybinds): strafe = move (with DAS/ARR), forward = hard drop, back = soft drop,
-// fire = rotate counter-clockwise, jump or jet = rotate clockwise, alt-fire or throw = hold.
-// The client's control object is its Camera; its movement each tick is read as the d-pad (as in Tron.cs) and
-// press events arrive through Observer::onTrigger.
+// fire = rotate counter-clockwise, jump or jet = rotate clockwise, alt-fire or throw = hold, beacon (B) or mine = block style.
+// The view is a Retro.cs rail (retroAttachRail): the client looks through a hidden Player that takes no moves, and the
+// seated player, parked out of sight, takes the keys, so neither the keys nor the mouse move the view. With the
+// dedicated hook the keys come straight from the stock Move (t2launch_getArcadePad); presses arrive through
+// Armor::onTrigger.
 
 $Tet::Mission = "MatrixTetris";
 $Tet::Cell = 3;                      // metres per block
 $Tet::Cols = 10;
 $Tet::Rows = 20;                     // visible rows; pieces spawn in hidden rows 20-21
 $Tet::Z0 = 300;                      // bottom of the board
-$Tet::Spacing = 46;                  // between boards
 $Tet::CamDist = 70;                  // camera distance in front of the board plane
 $Tet::CamZShift = -3;                // camera below the board centre, so the board sits above the HUD
 $Tet::TickMs = 32;
@@ -29,6 +37,16 @@ $Tet::HardDropGapMs = 220;           // forward must be released this long befor
 $Tet::NextCount = 5;
 $Tet::RespawnMs = 3500;
 $Tet::Debug = 0;
+$Tet::Style = "3d";                  // default block style: "3d" cubes or "2d" flat tiles
+$Tet::VsSpacing = 62;                // between the two versus boards (centre to centre), room for both previews
+$Tet::VsCamDist = 78;                // shared versus view, in front of the board plane
+$Tet::VsRounds = 3;                  // round wins that take a versus match
+$Tet::CountMs = 3000;                // countdown before a versus round
+$Tet::RoundGapMs = 3500;             // pause after a versus round
+$Tet::HighFile = "prefs/tetHighScores.cs";   // the server's saved high-score table (in its prefs folder)
+$Tet::HighCount = 10;
+$Tet::ParkBack = 6;                  // seated players stand this far behind their view (out of sight, but close
+                                     // enough to stay in the client's scope: a far one crashed the client)
 
 // piece kinds: 0 I, 1 O, 2 T, 3 S, 4 Z, 5 J, 6 L
 $Tet::Color[0] = "0.00 0.90 0.95";
@@ -58,10 +76,7 @@ $Tet::K[1,1,2] = "0 0 -1 0 2 0 -1 2 2 -1";    $Tet::K[1,2,1] = "0 0 1 0 -2 0 1 -
 $Tet::K[1,2,3] = "0 0 2 0 -1 0 2 1 -1 -2";    $Tet::K[1,3,2] = "0 0 -2 0 1 0 -2 -1 1 2";
 $Tet::K[1,3,0] = "0 0 1 0 -2 0 1 -2 -2 1";    $Tet::K[1,0,3] = "0 0 -1 0 2 0 -1 2 2 -1";
 
-// seat order, centre outwards
-$Tet::SeatOffset[0] = 0;  $Tet::SeatOffset[1] = 1;  $Tet::SeatOffset[2] = -1; $Tet::SeatOffset[3] = 2;
-$Tet::SeatOffset[4] = -2; $Tet::SeatOffset[5] = 3;  $Tet::SeatOffset[6] = -3; $Tet::SeatOffset[7] = 4;
-$Tet::Seats = 8;
+$Tet::Seats = 8;                     // 0 and 1 the versus pair, 2-7 solo boards
 
 // garbage lines sent per combo count
 $Tet::ComboGarbage[0] = 0; $Tet::ComboGarbage[1] = 0; $Tet::ComboGarbage[2] = 1; $Tet::ComboGarbage[3] = 1;
@@ -71,17 +86,30 @@ $Tet::ComboGarbage[8] = 4; $Tet::ComboGarbage[9] = 4; $Tet::ComboGarbage[10] = 4
 // ---------------------------------------------------------------------------------------------------------
 // datablocks: deleted by DestroyServer, so defined at install and again after every CreateServer
 
+// Two looks, both single-frame force fields that never scroll: "3d" keeps the stock force-field texture, whose shading
+// shows the faces of a cube; "2d" uses a plain white texture on thin tiles, so each block reads as a flat square.
+// Kinds 0-6 are the pieces, 7 garbage, 8 the ghost.
 function tetDatablocks()
 {
    if (isObject(TetCol0))
       return;
+   %still = " framesPerSec = 1; numFrames = 1; scrollSpeed = 0; needsNoPower = true;";
+   %flat = %still @ " texture[0] = \"special/whiteAlpha255\"; umapping = 0; vmapping = 0;";
    for (%i = 0; %i < 7; %i++)
-      eval("datablock ForceFieldBareData(TetCol" @ %i @ ") : defaultForceFieldBare { framesPerSec = 1; numFrames = 1; scrollSpeed = 0;"
-         @ " color = \"" @ $Tet::Color[%i] @ "\"; baseTranslucency = 0.6; needsNoPower = true; };");
-   eval("datablock ForceFieldBareData(TetGhost) : defaultForceFieldBare { framesPerSec = 1; numFrames = 1; scrollSpeed = 0;"
-      @ " color = \"0.95 0.95 0.95\"; baseTranslucency = 0.3; needsNoPower = true; };");
-   eval("datablock ForceFieldBareData(TetGarbage) : defaultForceFieldBare { framesPerSec = 1; numFrames = 1; scrollSpeed = 0;"
-      @ " color = \"0.55 0.55 0.60\"; baseTranslucency = 0.6; needsNoPower = true; };");
+   {
+      eval("datablock ForceFieldBareData(TetCol" @ %i @ ") : defaultForceFieldBare {" @ %still
+         @ " color = \"" @ $Tet::Color[%i] @ "\"; baseTranslucency = 0.6; };");
+      eval("datablock ForceFieldBareData(TetFlat" @ %i @ ") : defaultForceFieldBare {" @ %flat
+         @ " color = \"" @ $Tet::Color[%i] @ "\"; baseTranslucency = 0.85; };");
+   }
+   eval("datablock ForceFieldBareData(TetCol8) : defaultForceFieldBare {" @ %still
+      @ " color = \"0.95 0.95 0.95\"; baseTranslucency = 0.3; };");
+   eval("datablock ForceFieldBareData(TetFlat8) : defaultForceFieldBare {" @ %flat
+      @ " color = \"0.95 0.95 0.95\"; baseTranslucency = 0.25; };");
+   eval("datablock ForceFieldBareData(TetCol7) : defaultForceFieldBare {" @ %still
+      @ " color = \"0.55 0.55 0.60\"; baseTranslucency = 0.6; };");
+   eval("datablock ForceFieldBareData(TetFlat7) : defaultForceFieldBare {" @ %flat
+      @ " color = \"0.55 0.55 0.60\"; baseTranslucency = 0.85; };");
    eval("datablock ForceFieldBareData(TetFrame) : defaultForceFieldBare { framesPerSec = 1; numFrames = 1; scrollSpeed = 0;"
       @ " color = \"0.9 0.9 0.9\"; baseTranslucency = 0.35; needsNoPower = true; };");
 }
@@ -107,9 +135,24 @@ function tetPurgeZones()
 // ---------------------------------------------------------------------------------------------------------
 // geometry helpers
 
+// Seats 0 and 1 are the versus pair, left and right of x = 0; seats 2 and up are solo boards further out, alternating
+// right and left.
+function tetBoardCentre(%seat)
+{
+   if (%seat == 0)
+      return 0 - $Tet::VsSpacing / 2;
+   if (%seat == 1)
+      return $Tet::VsSpacing / 2;
+   %k = mFloor((%seat - 2) / 2) + 1;
+   %x = $Tet::VsSpacing * (%k + 0.5);
+   if (%seat % 2 == 1)
+      %x = 0 - %x;
+   return %x;
+}
+
 function tetBoardX(%seat)
 {
-   return $Tet::SeatOffset[%seat] * $Tet::Spacing - $Tet::Cols * $Tet::Cell / 2;
+   return tetBoardCentre(%seat) - $Tet::Cols * $Tet::Cell / 2;
 }
 
 function tetCellX(%seat, %col)
@@ -122,9 +165,104 @@ function tetCellZ(%row)
    return $Tet::Z0 + %row * $Tet::Cell;
 }
 
-function tetAnchor(%seat)
+// the eye point of a client's view: its own board, or the middle of the pair in a versus match (the two rails stand a
+// little apart so they do not push each other)
+function tetAnchor(%cl)
 {
-   return (tetBoardX(%seat) + $Tet::Cols * $Tet::Cell / 2) SPC (-$Tet::CamDist) SPC ($Tet::Z0 + $Tet::Rows * $Tet::Cell / 2 + $Tet::CamZShift) SPC "1 0 0 0";
+   %z = $Tet::Z0 + $Tet::Rows * $Tet::Cell / 2 + $Tet::CamZShift;
+   if (tetVsOpp(%cl) !$= "")
+      return "0" SPC (0 - $Tet::VsCamDist - %cl.tetSeat * 2) SPC %z;
+   return tetBoardCentre(%cl.tetSeat) SPC (0 - $Tet::CamDist) SPC %z;
+}
+
+// (re)seat a client's view and park its player out of sight behind its board
+function tetView(%cl)
+{
+   %a = tetAnchor(%cl);
+   if (%a $= %cl.tetViewAt && isObject(%cl.retroRail))
+      return;
+   %cl.tetViewAt = %a;
+   retroAttachRail(%cl, getWord(%a, 0), getWord(%a, 1), getWord(%a, 2),
+      getWord(%a, 0) + %cl.tetSeat * 3, getWord(%a, 1) - $Tet::ParkBack - %cl.tetSeat * 3, getWord(%a, 2));
+}
+
+// -- blocks: one look per style, the same cells ---------------------------------------------------------------
+
+function tetStyleOf(%cl)
+{
+   if (%cl.tetStyle $= "")
+      %cl.tetStyle = $Tet::Style;
+   return %cl.tetStyle;
+}
+
+// a block of kind %kind (0-6 piece, 7 garbage, 8 ghost) for this client's style, %size metres across; not yet placed
+function tetBlock(%cl, %kind, %size, %group)
+{
+   %flat = tetStyleOf(%cl) $= "2d";
+   %ghost = %kind == 8;
+   if (%flat)
+   {
+      %db = "TetFlat" @ %kind;
+      %inset = %ghost ? 0.25 * %size / $Tet::Cell : 0.15 * %size / $Tet::Cell;
+      %depth = 0.1;
+   }
+   else
+   {
+      %db = "TetCol" @ %kind;
+      %inset = %ghost ? 0.3 * %size / $Tet::Cell : 0.1 * %size / $Tet::Cell;
+      %depth = %ghost ? %size * 0.8 : %size - 2 * %inset;
+   }
+   %b = tetField(%db, 0, 0, 0, %size - 2 * %inset, %depth, %size - 2 * %inset);
+   %b.tetK = %kind;
+   %b.tetInset = %inset;
+   // flat tiles sit on the board's front face (the ghost just behind them); cubes are centred on y = 0
+   if (%flat && %ghost)
+      %b.tetY = 0 - 1.3;
+   else if (%flat)
+      %b.tetY = 0 - 1.5;
+   else
+      %b.tetY = 0 - %depth / 2;
+   %group.add(%b);
+   return %b;
+}
+
+// put a block at a board cell
+function tetPut(%o, %seat, %c, %r)
+{
+   if (isObject(%o))
+      %o.setTransform((tetCellX(%seat, %c) + %o.tetInset) SPC %o.tetY SPC (tetCellZ(%r) + %o.tetInset));
+}
+
+// switch a client's board to the other style: every block is rebuilt (a force field cannot change shape)
+function tetSetStyle(%cl, %style)
+{
+   if (%style !$= "2d")
+      %style = "3d";
+   if (tetStyleOf(%cl) $= %style)
+      return;
+   %cl.tetStyle = %style;
+   %seat = %cl.tetSeat;
+   if (%seat $= "" || !isObject(%cl.tetGroup))
+      return;
+   for (%r = 0; %r < 40; %r++)
+      for (%c = 0; %c < $Tet::Cols; %c++)
+      {
+         %o = $Tet::O[%seat, %r, %c];
+         if (!isObject(%o))
+            continue;
+         %n = tetBlock(%cl, %o.tetK, $Tet::Cell, %cl.tetGroup);
+         %o.delete();
+         $Tet::O[%seat, %r, %c] = %n;
+         tetPut(%n, %seat, %c, %r);
+      }
+   if (%cl.tetAlive && %cl.tetAct !$= "")
+   {
+      tetMakePiece(%cl);
+      tetPlace(%cl);
+   }
+   tetDrawPreviews(%cl);
+   tetPurgeZones();
+   centerPrint(%cl, %style $= "2d" ? "FLAT BLOCKS" : "3D BLOCKS", 1, 1);
 }
 
 // "c r c r c r c r" board cells of a piece whose box top-left is at (col, row)
@@ -223,8 +361,10 @@ function tetFreeBoard(%cl)
 // ---------------------------------------------------------------------------------------------------------
 // the game for one player
 
+// In a versus match every bag goes to both players, so they get the same sequence.
 function tetRefill(%cl)
 {
+   %opp = tetVsOpp(%cl);
    while (getWordCount(%cl.tetQ) < $Tet::NextCount + 7)
    {
       %bag = "0 1 2 3 4 5 6";
@@ -236,6 +376,8 @@ function tetRefill(%cl)
          %bag = setWord(%bag, %j, %a);
       }
       %cl.tetQ = %cl.tetQ $= "" ? %bag : %cl.tetQ SPC %bag;
+      if (%opp !$= "")
+         %opp.tetQ = %opp.tetQ $= "" ? %bag : %opp.tetQ SPC %bag;
    }
 }
 
@@ -247,7 +389,7 @@ function tetPopNext(%cl)
    return %k;
 }
 
-function tetStartBoard(%cl)
+function tetStartBoard(%cl, %queue)
 {
    tetFreeBoard(%cl);
    %cl.tetGroup = new SimGroup();
@@ -259,8 +401,9 @@ function tetStartBoard(%cl)
    %cl.tetB2B = false;
    %cl.tetPending = 0;
    %cl.tetHold = "";
-   %cl.tetQ = "";
+   %cl.tetQ = %queue;
    %cl.tetAlive = true;
+   %cl.tetRecorded = false;
    %cl.tetQueueIn = "";
    %cl.tetLastCam = "";
    %cl.tetDir = 0;
@@ -273,7 +416,16 @@ function tetHud(%cl)
    %text = "SCORE " @ %cl.tetScore @ "    LINES " @ %cl.tetLines @ "    LEVEL " @ %cl.tetLevel;
    if (%cl.tetPending > 0)
       %text = %text @ "    INCOMING " @ %cl.tetPending;
-   bottomPrint(%cl, %text, 0, 1);
+   %opp = tetVsOpp(%cl);
+   if (%opp !$= "")
+   {
+      %you = "YOU " @ %cl.tetWins @ " - " @ %opp.tetWins @ " " @ %opp.name @ "    (first to " @ $Tet::VsRounds @ ")";
+      if (%cl.tetSeat == 1)
+         %you = %opp.name @ " " @ %opp.tetWins @ " - " @ %cl.tetWins @ " YOU    (first to " @ $Tet::VsRounds @ ")";
+      bottomPrint(%cl, %you NL %text, 0, 2);
+   }
+   else
+      bottomPrint(%cl, %text @ "    BEST " @ tetHighBest(), 0, 1);
 }
 
 function tetDeleteList(%list)
@@ -295,12 +447,8 @@ function tetMakePiece(%cl)
    %cl.tetGhost = "";
    for (%i = 0; %i < 4; %i++)
    {
-      %b = tetField("TetCol" @ %cl.tetKind, 0, -1.5, 0, $Tet::Cell, 3, $Tet::Cell);
-      %cl.tetGroup.add(%b);
-      %cl.tetAct = %cl.tetAct SPC %b;
-      %g = tetField(TetGhost, 0, -1.2, 0, $Tet::Cell - 0.6, 2.4, $Tet::Cell - 0.6);
-      %cl.tetGroup.add(%g);
-      %cl.tetGhost = %cl.tetGhost SPC %g;
+      %cl.tetAct = %cl.tetAct SPC tetBlock(%cl, %cl.tetKind, $Tet::Cell, %cl.tetGroup);
+      %cl.tetGhost = %cl.tetGhost SPC tetBlock(%cl, 8, $Tet::Cell, %cl.tetGroup);
    }
    %cl.tetAct = trim(%cl.tetAct);
    %cl.tetGhost = trim(%cl.tetGhost);
@@ -322,38 +470,65 @@ function tetPlace(%cl)
    %gcells = tetCells(%cl.tetKind, %cl.tetRot, %cl.tetCol, tetGhostRow(%cl));
    for (%i = 0; %i < 4; %i++)
    {
-      %b = getWord(%cl.tetAct, %i);
-      if (isObject(%b))
-         %b.setTransform(tetCellX(%seat, getWord(%cells, %i * 2)) SPC "-1.5" SPC tetCellZ(getWord(%cells, %i * 2 + 1)));
-      %g = getWord(%cl.tetGhost, %i);
-      if (isObject(%g))
-         %g.setTransform((tetCellX(%seat, getWord(%gcells, %i * 2)) + 0.3) SPC "-1.2" SPC (tetCellZ(getWord(%gcells, %i * 2 + 1)) + 0.3));
+      tetPut(getWord(%cl.tetAct, %i), %seat, getWord(%cells, %i * 2), getWord(%cells, %i * 2 + 1));
+      tetPut(getWord(%cl.tetGhost, %i), %seat, getWord(%gcells, %i * 2), getWord(%gcells, %i * 2 + 1));
    }
 }
 
-// small piece previews: held piece on the left, the next few on the right
+// small piece previews: held piece on the left, the next few on the right. The blocks already drawn are reused (moved)
+// wherever a block of the same look is needed, so a new piece costs the client four new objects, not twenty-odd (the
+// whole set used to be rebuilt on every spawn and popped in over a few frames).
 function tetDrawPreviews(%cl)
 {
-   if (isObject(%cl.tetPrev))
-      %cl.tetPrev.delete();
-   %g = new SimGroup();
-   MissionCleanup.add(%g);
-   %cl.tetPrev = %g;
+   if (!isObject(%cl.tetPrev))
+   {
+      %cl.tetPrev = new SimGroup();
+      MissionCleanup.add(%cl.tetPrev);
+   }
+   %g = %cl.tetPrev;
+   %cl.tetPoolKeys = "";
+   for (%i = 0; %i < %g.getCount(); %i++)
+   {
+      %o = %g.getObject(%i);
+      %key = %o.getDataBlock().getName();
+      if (%cl.tetPool[%key] $= "")
+         %cl.tetPoolKeys = %cl.tetPoolKeys SPC %key;
+      %cl.tetPool[%key] = %cl.tetPool[%key] SPC %o;
+   }
    %bx = tetBoardX(%cl.tetSeat);
    %s = 2;
    %top = $Tet::Z0 + $Tet::Rows * $Tet::Cell - 2;
    if (%cl.tetHold !$= "")
-      tetPreviewPiece(%g, %cl.tetHold, %bx - 14, %top, %s, %cl.tetHoldUsed);
+      tetPreviewPiece(%cl, %g, %cl.tetHold, %bx - 14, %top, %s, %cl.tetHoldUsed);
    for (%n = 0; %n < $Tet::NextCount; %n++)
-      tetPreviewPiece(%g, getWord(%cl.tetQ, %n), %bx + $Tet::Cols * $Tet::Cell + 5, %top - %n * 9, %s, false);
+      tetPreviewPiece(%cl, %g, getWord(%cl.tetQ, %n), %bx + $Tet::Cols * $Tet::Cell + 5, %top - %n * 9, %s, false);
+   // whatever was not reused goes
+   for (%i = 0; %i < getWordCount(%cl.tetPoolKeys); %i++)
+   {
+      %key = getWord(%cl.tetPoolKeys, %i);
+      tetDeleteList(trim(%cl.tetPool[%key]));
+      %cl.tetPool[%key] = "";
+   }
+   %cl.tetPoolKeys = "";
 }
 
-function tetPreviewPiece(%group, %kind, %x, %z, %size, %dim)
+function tetPreviewPiece(%cl, %group, %kind, %x, %z, %size, %dim)
 {
    %shape = $Tet::S[%kind, 0];
-   %db = %dim ? "TetGarbage" : "TetCol" @ %kind;
+   %k = %dim ? 7 : %kind;
+   %key = (tetStyleOf(%cl) $= "2d" ? "TetFlat" : "TetCol") @ %k;
    for (%i = 0; %i < 4; %i++)
-      %group.add(tetField(%db, %x + getWord(%shape, %i * 2) * %size, -1, %z - getWord(%shape, %i * 2 + 1) * %size, %size, 2, %size));
+   {
+      %list = trim(%cl.tetPool[%key]);
+      if (%list !$= "")
+      {
+         %b = getWord(%list, 0);
+         %cl.tetPool[%key] = getWords(%list, 1);
+      }
+      else
+         %b = tetBlock(%cl, %k, %size, %group);
+      %b.setTransform((%x + getWord(%shape, %i * 2) * %size + %b.tetInset) SPC %b.tetY SPC (%z - getWord(%shape, %i * 2 + 1) * %size + %b.tetInset));
+   }
 }
 
 function tetSpawn(%cl, %kind)
@@ -394,8 +569,229 @@ function tetTopOut(%cl)
    tetDeleteList(%cl.tetGhost);
    %cl.tetAct = "";
    %cl.tetGhost = "";
+   %rank = tetHighRecord(%cl);
+   if (tetVsOpp(%cl) !$= "")
+   {
+      tetVsRoundOver(%cl);
+      return;
+   }
    bottomPrint(%cl, "TOP OUT    SCORE " @ %cl.tetScore @ "    LINES " @ %cl.tetLines, 0, 1);
+   tetHighShow(%cl, %rank, $Tet::RespawnMs / 1000);
    messageAll('MsgTetOut', '\c1%1 topped out with %2 points.', %cl.name, %cl.tetScore);
+}
+
+// -- high scores, kept in the server's prefs folder across restarts ------------------------------------------
+
+function tetHighLoad()
+{
+   if ($Tet::HighLoaded)
+      return;
+   $Tet::HighLoaded = true;
+   if (isFile($Tet::HighFile))
+      exec($Tet::HighFile);
+   if ($TetHigh::Count $= "")
+      $TetHigh::Count = 0;
+}
+
+// add a finished board to the table; returns its rank (1 = best) or 0 when it did not make the table
+function tetHighRecord(%cl)
+{
+   if (%cl.tetRecorded || %cl.tetScore <= 0)
+      return 0;
+   %cl.tetRecorded = true;
+   tetHighLoad();
+   %name = %cl.nameBase !$= "" ? %cl.nameBase : %cl.name;
+   %n = $TetHigh::Count;
+   %at = %n;
+   for (%i = 0; %i < %n; %i++)
+      if (%cl.tetScore > $TetHigh::Score[%i])
+      {
+         %at = %i;
+         break;
+      }
+   if (%at >= $Tet::HighCount)
+      return 0;
+   if (%n < $Tet::HighCount)
+      %n++;
+   for (%i = %n - 1; %i > %at; %i--)
+   {
+      $TetHigh::Name[%i] = $TetHigh::Name[%i - 1];
+      $TetHigh::Score[%i] = $TetHigh::Score[%i - 1];
+      $TetHigh::Lines[%i] = $TetHigh::Lines[%i - 1];
+   }
+   $TetHigh::Name[%at] = %name;
+   $TetHigh::Score[%at] = %cl.tetScore;
+   $TetHigh::Lines[%at] = %cl.tetLines;
+   $TetHigh::Count = %n;
+   export("$TetHigh::*", $Tet::HighFile, false);
+   if (%at == 0)
+      messageAll('MsgTetHigh', '\c2%1 set a new high score: %2.', %name, %cl.tetScore);
+   return %at + 1;
+}
+
+function tetHighBest()
+{
+   tetHighLoad();
+   if ($TetHigh::Count > 0)
+      return $TetHigh::Score[0];
+   return 0;
+}
+
+// the table as centre-print lines
+function tetHighShow(%cl, %rank, %secs)
+{
+   tetHighLoad();
+   %text = %rank > 0 ? "NEW HIGH SCORE  #" @ %rank : "HIGH SCORES";
+   %rows = $TetHigh::Count < 5 ? $TetHigh::Count : 5;
+   for (%i = 0; %i < %rows; %i++)
+      %text = %text NL (%i + 1) @ ".  " @ $TetHigh::Name[%i] @ "   " @ $TetHigh::Score[%i] @ "   (" @ $TetHigh::Lines[%i] @ " lines)";
+   if (%rows > 0)
+      centerPrint(%cl, %text, %secs, %rows + 1);
+}
+
+// a seated client whose player is still alive (a killed player object lingers as a corpse)
+function tetLive(%cl)
+{
+   return isObject(%cl.player) && %cl.player.getState() !$= "Dead";
+}
+
+// -- versus: the clients in seats 0 and 1 --------------------------------------------------------------------
+
+function tetSeated(%seat)
+{
+   for (%i = 0; %i < ClientGroup.getCount(); %i++)
+   {
+      %cl = ClientGroup.getObject(%i);
+      if (%cl.tetSeat $= %seat && tetLive(%cl))
+         return %cl;
+   }
+   return "";
+}
+
+// the opponent of a client in the running versus match, or ""
+function tetVsOpp(%cl)
+{
+   if ($Tet::VsA $= "" || $Tet::VsB $= "")
+      return "";
+   if (%cl == $Tet::VsA)
+      return $Tet::VsB;
+   if (%cl == $Tet::VsB)
+      return $Tet::VsA;
+   return "";
+}
+
+// form or break the match whenever the pair in seats 0 and 1 changes; run the countdown and the pause between rounds
+function tetVsUpdate(%now)
+{
+   %a = tetSeated(0);
+   %b = tetSeated(1);
+   if (%a !$= "" && %b !$= "")
+   {
+      if (%a != $Tet::VsA || %b != $Tet::VsB)
+      {
+         $Tet::VsA = %a;
+         $Tet::VsB = %b;
+         %a.tetWins = 0;
+         %b.tetWins = 0;
+         tetView(%a);
+         tetView(%b);
+         messageAll('MsgTetVs', '\c2Versus: %1 against %2, first to %3 rounds.', %a.name, %b.name, $Tet::VsRounds);
+         tetVsStartRound(%now);
+      }
+   }
+   else if ($Tet::VsA !$= "")
+   {
+      // the pair broke up: whoever is left plays on alone, with the view on their own board
+      %left = isObject($Tet::VsA) && $Tet::VsA.tetSeat !$= "" ? $Tet::VsA : $Tet::VsB;
+      $Tet::VsA = "";
+      $Tet::VsB = "";
+      $Tet::VsPhase = "";
+      if (isObject(%left) && %left.tetSeat !$= "")
+      {
+         tetView(%left);
+         if (!%left.tetAlive)
+            tetStartBoard(%left);
+         else
+            tetHud(%left);
+         centerPrint(%left, "Your opponent left. Playing solo.", 3, 1);
+      }
+   }
+   if ($Tet::VsA $= "")
+      return;
+   if ($Tet::VsPhase $= "count")
+   {
+      %left = $Tet::VsAt - %now;
+      %sec = mCeil(%left / 1000);
+      if (%left <= 0)
+      {
+         $Tet::VsPhase = "play";
+         centerPrint($Tet::VsA, "GO", 1, 1);
+         centerPrint($Tet::VsB, "GO", 1, 1);
+      }
+      else if (%sec != $Tet::VsShown)
+      {
+         $Tet::VsShown = %sec;
+         centerPrint($Tet::VsA, %sec, 1, 1);
+         centerPrint($Tet::VsB, %sec, 1, 1);
+      }
+   }
+   else if ($Tet::VsPhase $= "over" && %now >= $Tet::VsAt)
+      tetVsStartRound(%now);
+}
+
+// both boards start empty from the same bag
+function tetVsStartRound(%now)
+{
+   %a = $Tet::VsA;
+   %b = $Tet::VsB;
+   $Tet::VsPhase = "count";
+   $Tet::VsAt = %now + $Tet::CountMs;
+   $Tet::VsShown = "";
+   %b.tetQ = "";
+   tetStartBoard(%a, "");
+   // the first refill above already gave B the same bags; start B from them
+   tetStartBoard(%b, %b.tetQ);
+   tetHud(%a);
+   tetHud(%b);
+   if ($Tet::Debug)
+      echo("TET VS round " @ %a.name @ " " @ %a.tetWins @ " - " @ %b.tetWins @ " " @ %b.name @ " queue " @ getWords(%a.tetQ, 0, 4) @ " / " @ getWords(%b.tetQ, 0, 4));
+}
+
+function tetVsRoundOver(%loser)
+{
+   if ($Tet::VsPhase !$= "play")
+      return;
+   %winner = tetVsOpp(%loser);
+   $Tet::VsPhase = "over";
+   $Tet::VsAt = getSimTime() + $Tet::RoundGapMs;
+   // freeze the winner's board where it is
+   %winner.tetAlive = false;
+   tetDeleteList(%winner.tetAct);
+   tetDeleteList(%winner.tetGhost);
+   %winner.tetAct = "";
+   %winner.tetGhost = "";
+   %winner.tetWins++;
+   tetHighRecord(%winner);
+   if (%winner.tetWins >= $Tet::VsRounds)
+   {
+      messageAll('MsgTetVs', '\c2%1 wins the match %2 - %3 against %4.', %winner.name, %winner.tetWins, %loser.tetWins, %loser.name);
+      centerPrint(%winner, "YOU WIN THE MATCH", 3, 1);
+      centerPrint(%loser, %winner.name @ " WINS THE MATCH", 3, 1);
+      tetHud(%winner);
+      tetHud(%loser);
+      %winner.tetWins = 0;
+      %loser.tetWins = 0;
+      $Tet::VsAt = getSimTime() + $Tet::RoundGapMs + 1500;
+   }
+   else
+   {
+      centerPrint(%winner, "ROUND WON", 2, 1);
+      centerPrint(%loser, "TOPPED OUT", 2, 1);
+      tetHud(%winner);
+      tetHud(%loser);
+   }
+   if ($Tet::Debug)
+      echo("TET VS round over: " @ %winner.name @ " beat " @ %loser.name);
 }
 
 // -- moves ------------------------------------------------------------------------------------------------
@@ -634,8 +1030,7 @@ function tetClearRows(%cl, %cleared)
             continue;
          $Tet::O[%seat, %r - %below, %c] = %o;
          $Tet::O[%seat, %r, %c] = "";
-         if (isObject(%o))
-            %o.setTransform(tetCellX(%seat, %c) SPC "-1.5" SPC tetCellZ(%r - %below));
+         tetPut(%o, %seat, %c, %r - %below);
       }
    }
 }
@@ -659,15 +1054,14 @@ function tetAddGarbage(%cl, %n)
             continue;
          }
          $Tet::O[%seat, %r + %n, %c] = %o;
-         if (isObject(%o))
-            %o.setTransform(tetCellX(%seat, %c) SPC "-1.5" SPC tetCellZ(%r + %n));
+         tetPut(%o, %seat, %c, %r + %n);
       }
    for (%r = 0; %r < %n; %r++)
       for (%c = 0; %c < $Tet::Cols; %c++)
          if (%c != %hole)
          {
-            %b = tetField(TetGarbage, tetCellX(%seat, %c), -1.5, tetCellZ(%r), $Tet::Cell, 3, $Tet::Cell);
-            %cl.tetGroup.add(%b);
+            %b = tetBlock(%cl, 7, $Tet::Cell, %cl.tetGroup);
+            tetPut(%b, %seat, %c, %r);
             $Tet::O[%seat, %r, %c] = %b;
          }
    tetPurgeZones();
@@ -739,11 +1133,19 @@ function tetScoreLock(%cl, %lines, %tspin)
 
 function tetSendGarbage(%cl, %n)
 {
+   %opp = tetVsOpp(%cl);
+   if (%opp !$= "")
+   {
+      %opp.tetPending += %n;
+      tetHud(%opp);
+      return;
+   }
+   // solo boards trade garbage among themselves, never with the versus pair
    %list = "";
    for (%i = 0; %i < ClientGroup.getCount(); %i++)
    {
       %o = ClientGroup.getObject(%i);
-      if (%o != %cl && %o.tetAlive)
+      if (%o != %cl && %o.tetAlive && %o.tetSeat !$= "" && tetVsOpp(%o) $= "")
          %list = %list SPC %o;
    }
    %list = trim(%list);
@@ -774,9 +1176,17 @@ function tetInput(%cl, %now)
 
 function tetStep(%cl, %dt, %now)
 {
+   %vs = tetVsOpp(%cl) !$= "";
+   if (%vs && $Tet::VsPhase !$= "play")
+   {
+      // countdown or pause between rounds: nothing moves, and presses made now are dropped
+      %cl.tetActions = "";
+      %cl.tetHardDrop = false;
+      return;
+   }
    if (!%cl.tetAlive)
    {
-      if (%now >= %cl.tetRespawnAt)
+      if (!%vs && %now >= %cl.tetRespawnAt)
          tetStartBoard(%cl);
       return;
    }
@@ -810,9 +1220,12 @@ function tetStep(%cl, %dt, %now)
    else if (%heldL && !%heldR)
       %dir = -1;
    else if (%heldL && %heldR)
+   {
+      // both held: the later press wins
       %dir = -1;
       if (%cl.tetKeyR > %cl.tetKeyL)
          %dir = 1;
+   }
    if (%dir != %cl.tetDir)
    {
       %cl.tetDir = %dir;
@@ -884,10 +1297,11 @@ function tetTick()
    $Tet::LastTick = %now;
    if (%dt > 200)
       %dt = 200;
+   tetVsUpdate(%now);
    for (%i = 0; %i < ClientGroup.getCount(); %i++)
    {
       %cl = ClientGroup.getObject(%i);
-      if (%cl.tetSeat $= "" || !isObject(%cl.player))
+      if (%cl.tetSeat $= "" || !tetLive(%cl))
          continue;
       tetInput(%cl, %now);
       tetStep(%cl, %dt, %now);
@@ -904,15 +1318,20 @@ function tetInitPlayer(%cl)
       %cl.tetSeat = %seat;
       tetMakeFrame(%cl);
    }
-   %a = tetAnchor(%cl.tetSeat);
-   retroAttach(%cl, getWord(%a, 0), getWord(%a, 1), getWord(%a, 2));
+   %cl.tetViewAt = "";
+   tetView(%cl);
    commandToClient(%cl, 'setHudMode', 'Standard');
    if (!%cl.tetAlive && !isObject(%cl.tetGroup))
+   {
       tetStartBoard(%cl);
+      tetHighShow(%cl, 0, 5);
+   }
 }
 
 function tetFreeClient(%cl)
 {
+   if (%cl.tetAlive)
+      tetHighRecord(%cl);
    retroDetach(%cl);
    tetFreeBoard(%cl);
    if (isObject(%cl.tetFrame))
@@ -920,6 +1339,7 @@ function tetFreeClient(%cl)
    %cl.tetFrame = "";
    %cl.tetSeat = "";
    %cl.tetAlive = false;
+   %cl.tetViewAt = "";
 }
 
 // Switch the package on and off with the mission, so stock DM missions are untouched.
@@ -973,7 +1393,7 @@ package T2LaunchTetris
       %clVictim.deaths++;
    }
 
-   // press events: fire = counter-clockwise, jump and jet = clockwise, alt-fire and throw = hold
+   // press events: fire = counter-clockwise, jump and jet = clockwise, alt-fire and throw = hold, mine = block style
    function DMGame::ObserverOnTrigger(%game, %data, %obj, %trigger, %state)
    {
       %client = %obj.getControllingClient();
@@ -987,11 +1407,27 @@ package T2LaunchTetris
                %client.tetActions = %client.tetActions SPC "cw";
             else if (%trigger == 1 || %trigger == 4)
                %client.tetActions = %client.tetActions SPC "hold";
+            else if (%trigger == 5)
+               tetSetStyle(%client, tetStyleOf(%client) $= "2d" ? "3d" : "2d");
             %client.tetActions = trim(%client.tetActions);
          }
          return false;
       }
       return Parent::ObserverOnTrigger(%game, %data, %obj, %trigger, %state);
+   }
+
+   // the beacon key (stock B) also switches the block style: the mine trigger is often unbound. Item keys arrive as
+   // serverCmdUse, which stock sends to the client's control object; for a seated client that is its view rail, so the
+   // command is caught here, before it reaches any object
+   function serverCmdUse(%client, %data)
+   {
+      if (%client.tetSeat !$= "" && isObject(%client.retroRail))
+      {
+         if (%data $= "Beacon")
+            tetSetStyle(%client, tetStyleOf(%client) $= "2d" ? "3d" : "2d");
+         return;
+      }
+      Parent::serverCmdUse(%client, %data);
    }
 
    // a seated player is a Player now: its triggers go through the same handler
@@ -1006,6 +1442,15 @@ package T2LaunchTetris
       Parent::onTrigger(%data, %player, %trigger, %val);
    }
 
+   // going to observer (or being forced there) gives up the seat: the board stops and is cleared, the high score is
+   // kept, and the stock observer camera takes over; spawning again takes a seat and starts a new board
+   function DMGame::forceObserver(%game, %client, %reason)
+   {
+      if (%client > 0 && %client.tetSeat !$= "")
+         tetFreeClient(%client);
+      DefaultGame::forceObserver(%game, %client, %reason);   // DMGame has no forceObserver of its own
+   }
+
    function DMGame::onClientLeaveGame(%game, %client)
    {
       tetFreeClient(%client);
@@ -1018,6 +1463,7 @@ if (!$Tet::Installed)
    $Tet::Installed = true;
    activatePackage(T2LaunchTetrisBoot);
    tetDatablocks();
+   tetHighLoad();
    tetWatch();
    echo("Tetris gametype script loaded");
 }

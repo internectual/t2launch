@@ -1278,7 +1278,7 @@ server's `base/`; the Matrix pack README describes it).
 | Mission | Script | What it is |
 |---|---|---|
 | `MatrixTron` | `Tron.cs` | Light cycles on an upright wall; the last rider alive wins |
-| `MatrixTetris` | `Tetris.cs` | Guideline Tetris, one board per player, line clears send garbage |
+| `MatrixTetris` | `Tetris.cs` | Guideline falling blocks. Two players play a versus match side by side in one view: the same pieces, garbage to the opponent, a top-out loses the round, first to 3. More players get solo boards. Blocks are still force fields, as 3D cubes or flat tiles (the beacon key, stock B, switches your board; `$Tet::Style` sets the default). The view is a rail the mouse cannot turn (see below) |
 | `MatrixSnake` | `Snake.cs` | Classic snake, one board per player |
 | `MatrixBreakout` | `Breakout.cs` | Arcade Breakout, one board per player: coloured rows scoring 1/3/5/7, three lives, speed-ups, paddle halves at the ceiling |
 | `MatrixInvaders` | `Invaders.cs` | Space Invaders, one board per player: a marching formation that speeds up, bombs, four erodible shields, a mystery ship, three lives |
@@ -1289,9 +1289,15 @@ server's `base/`; the Matrix pack README describes it).
 | `MatrixFrogger` | `Frogger.cs` | Frogger, one board per player: five lanes of traffic, a median, five lanes of logs and turtles that carry you, five bays at the top. A key press is one hop. Faster each round; no snakes, crocodiles or diving turtles |
 | `MatrixDonkey` | `Donkey.cs` | Donkey Kong (the first stage) built from game models: cargo-container girders, pole ladders, a heavy Bioderm ape throwing mortar barrel packs (with an orange glow behind each), a tiny human Mario and a lady on top, against a pale backdrop so the dark models show. One board per player (four boards stand side by side): jump or fire jumps a barrel for 100, reach the lady for 1000 plus a shrinking bonus. The scenery is shapes in the mission file, using stock datablocks only (a script that adds shape datablocks must call `retroRefreshCrc()`, see Retro.cs, or the server's CRC challenge drops the client). No hammer or fireballs |
 
-They are ordinary deathmatch missions, so the stock time limit still cycles the server to the next map when it runs out. They all use the same controls: forward, back and strafe are the d-pad, and no client changes are needed. A seated player is a stock Player whose armor (`Retro.cs`, loaded before the games in `server.gametype_script`) is patched to creep at 0.6 m/s with its pitch locked; it is hidden and stands on an invisible floor in front of its board. The server reads the keys from that tiny velocity and resets it every tick, so the view moves by centimetres at most (a camera cannot do this: the client moves it at its own 40 m/s, which the server cannot change). Fire, jump and jet reach the games as trigger presses and releases. Spectators keep the stock free-fly camera. The engine clamps camera pitch to about 80 degrees, so
+They are ordinary deathmatch missions, so the stock time limit still cycles the server to the next map when it runs out. Host them from a game folder that has no add-on packs players may lack (the profile option *Game folder for this profile*): a server sends every datablock its packs' scripts define to each joining player, whatever the map, so a pack such as the Discord Map Pack in the server's `base/` turns away players without it. They all use the same controls: forward, back and strafe are the d-pad, and no client changes are needed. A seated player is a stock Player whose armor (`Retro.cs`, loaded before the games in `server.gametype_script`) is patched to creep at 0.6 m/s with its pitch locked; it is hidden and stands on an invisible floor in front of its board. The server reads the keys from that tiny velocity and resets it every tick, so the view moves by centimetres at most (a camera cannot do this: the client moves it at its own 40 m/s, which the server cannot change). Fire, jump and jet reach the games as trigger presses and releases. Spectators keep the stock free-fly camera. The engine clamps camera pitch to about 80 degrees, so
 every board stands upright and is seen side-on. The engine also has no view-only camera, so touching the mouse
 turns the view briefly until the server turns it back; keep the mouse still while playing.
+
+`MatrixTetris` uses the rail view from Matrix Side Scroll instead (`retroAttachRail` in `Retro.cs`): the client looks
+through a second hidden Player that takes no moves, while the seated player, parked out of sight, takes the keys and
+the mouse, so the view never moves. On a dedicated server with the current hook the keys are read straight from the
+stock Move (`player.t2launch_getArcadePad()`: strafe and forward axes, then the six trigger flags); without it they are
+read from the seated player's velocity as in the other games.
 
 **Matrix Side Scroll.** A stock-client platformer with the connected Player on a
 2D lane, breakable bricks, reward blocks, and a separate side-view camera. See
