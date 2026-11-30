@@ -1,6 +1,6 @@
-// Tetris: server-side falling-block ruleset for the MatrixTetris mission.
+// Blocks: server-side falling-block ruleset for the MatrixBlocks mission.
 // Evaluated in memory by the t2launch hook (server.gametype_script); stock clients download nothing.
-// The package is active only while $CurrentMission is MatrixTetris.
+// The package is active only while $CurrentMission is MatrixBlocks.
 //
 // Rules follow the modern guideline: 10x20 board, SRS rotation and wall kicks, 7-bag, hold, ghost piece,
 // lock delay, soft/hard drop scoring, T-spins, back-to-back, combos.
@@ -20,7 +20,7 @@
 // dedicated hook the keys come straight from the stock Move (t2launch_getArcadePad); presses arrive through
 // Armor::onTrigger.
 
-$Tet::Mission = "MatrixTetris";
+$Tet::Mission = "MatrixBlocks";
 $Tet::Cell = 3;                      // metres per block
 $Tet::Cols = 10;
 $Tet::Rows = 20;                     // visible rows; pieces spawn in hidden rows 20-21
@@ -43,7 +43,7 @@ $Tet::VsCamDist = 78;                // shared versus view, in front of the boar
 $Tet::VsRounds = 3;                  // round wins that take a versus match
 $Tet::CountMs = 3000;                // countdown before a versus round
 $Tet::RoundGapMs = 3500;             // pause after a versus round
-$Tet::HighFile = "prefs/tetHighScores.cs";   // the server's saved high-score table (in its prefs folder)
+$Tet::HighFile = "prefs/blocksHighScores.cs";   // the server's saved high-score table (in its prefs folder)
 $Tet::HighCount = 10;
 $Tet::ParkBack = 6;                  // seated players stand this far behind their view (out of sight, but close
                                      // enough to stay in the client's scope: a far one crashed the client)
@@ -589,6 +589,8 @@ function tetHighLoad()
    $Tet::HighLoaded = true;
    if (isFile($Tet::HighFile))
       exec($Tet::HighFile);
+   else if (isFile("prefs/tetHighScores.cs"))
+      exec("prefs/tetHighScores.cs");   // the table from before the rename; saved under the new name from now on
    if ($TetHigh::Count $= "")
       $TetHigh::Count = 0;
 }
@@ -1099,7 +1101,7 @@ function tetScoreLock(%cl, %lines, %tspin)
       %combo = %cl.tetCombo > 11 ? 11 : %cl.tetCombo;
       %attack += $Tet::ComboGarbage[%combo];
       %cl.tetLines += %lines;
-      %label = %lines == 4 ? "TETRIS" : getWord("X SINGLE DOUBLE TRIPLE", %lines);
+      %label = %lines == 4 ? "QUAD" : getWord("X SINGLE DOUBLE TRIPLE", %lines);
       if (%tspin == 2)
          %label = "T-SPIN " @ %label;
       else if (%tspin == 1)
@@ -1350,22 +1352,22 @@ function tetWatch()
    %on = ($CurrentMission $= $Tet::Mission);
    if (%on && !$Tet::PkgOn)
    {
-      activatePackage(T2LaunchTetris);
+      activatePackage(T2LaunchBlocks);
       $Tet::PkgOn = true;
       $Tet::LastTick = "";
       tetTick();
-      echo("Tetris ruleset on");
+      echo("Blocks ruleset on");
    }
    else if (!%on && $Tet::PkgOn)
    {
-      deactivatePackage(T2LaunchTetris);
+      deactivatePackage(T2LaunchBlocks);
       $Tet::PkgOn = false;
       cancel($Tet::TickThread);
-      echo("Tetris ruleset off");
+      echo("Blocks ruleset off");
    }
 }
 
-package T2LaunchTetrisBoot
+package T2LaunchBlocksBoot
 {
    function CreateServer(%mission, %missionType)
    {
@@ -1374,7 +1376,7 @@ package T2LaunchTetrisBoot
    }
 };
 
-package T2LaunchTetris
+package T2LaunchBlocks
 {
    function DMGame::equip(%game, %player)
    {
@@ -1461,9 +1463,9 @@ package T2LaunchTetris
 if (!$Tet::Installed)
 {
    $Tet::Installed = true;
-   activatePackage(T2LaunchTetrisBoot);
+   activatePackage(T2LaunchBlocksBoot);
    tetDatablocks();
    tetHighLoad();
    tetWatch();
-   echo("Tetris gametype script loaded");
+   echo("Blocks gametype script loaded");
 }

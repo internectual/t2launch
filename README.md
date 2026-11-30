@@ -1267,7 +1267,7 @@ options bring the parts of it that fit the Linux client:
   TribesNEXT QoL patch; the advanced setting can override it. The application
   art asset should be named `tribes2`.
 
-### Server gametypes (Tron, Tetris, Snake, Pong, Breakout, Invaders, Galaga, Galaga with real models, Pac-Man, Frogger, Donkey Kong)
+### Server gametypes (Tron, falling blocks, Snake, Pong, Breakout, Invaders, Galaga, Galaga with real models, Pac-Man, Frogger, Donkey Kong)
 
 The dedicated server can run extra rulesets that stock clients play without downloading anything. They are
 TorqueScript files in `scripts/Gametypes/` that the hook evaluates in memory at startup; list them (comma
@@ -1278,7 +1278,7 @@ server's `base/`; the Matrix pack README describes it).
 | Mission | Script | What it is |
 |---|---|---|
 | `MatrixTron` | `Tron.cs` | Light cycles on an upright wall; the last rider alive wins |
-| `MatrixTetris` | `Tetris.cs` | Guideline falling blocks. Two players play a versus match side by side in one view: the same pieces, garbage to the opponent, a top-out loses the round, first to 3. More players get solo boards. Blocks are still force fields, as 3D cubes or flat tiles (the beacon key, stock B, switches your board; `$Tet::Style` sets the default). The view is a rail the mouse cannot turn (see below) |
+| `MatrixBlocks` | `Blocks.cs` | Guideline falling blocks. Two players play a versus match side by side in one view: the same pieces, garbage to the opponent, a top-out loses the round, first to 3. More players get solo boards. Blocks are still force fields, as 3D cubes or flat tiles (the beacon key, stock B, switches your board; `$Tet::Style` sets the default). The view is a rail the mouse cannot turn (see below) |
 | `MatrixSnake` | `Snake.cs` | Classic snake, one board per player |
 | `MatrixBreakout` | `Breakout.cs` | Arcade Breakout, one board per player: coloured rows scoring 1/3/5/7, three lives, speed-ups, paddle halves at the ceiling |
 | `MatrixInvaders` | `Invaders.cs` | Space Invaders, one board per player: a marching formation that speeds up, bombs, four erodible shields, a mystery ship, three lives |
@@ -1293,7 +1293,7 @@ They are ordinary deathmatch missions, so the stock time limit still cycles the 
 every board stands upright and is seen side-on. The engine also has no view-only camera, so touching the mouse
 turns the view briefly until the server turns it back; keep the mouse still while playing.
 
-`MatrixTetris` uses the rail view from Matrix Side Scroll instead (`retroAttachRail` in `Retro.cs`): the client looks
+`MatrixBlocks` uses the rail view from Matrix Side Scroll instead (`retroAttachRail` in `Retro.cs`): the client looks
 through a second hidden Player that takes no moves, while the seated player, parked out of sight, takes the keys and
 the mouse, so the view never moves. On a dedicated server with the current hook the keys are read straight from the
 stock Move (`player.t2launch_getArcadePad()`: strafe and forward axes, then the six trigger flags); without it they are

@@ -9,7 +9,7 @@ MISSIONS = ROOT / "scripts" / "Matrix" / "missions"
 # (script, mission, display name)
 PACKS = [
     ("Tron.cs", "MatrixTron", "Matrix Tron"),
-    ("Tetris.cs", "MatrixTetris", "Matrix Tetris"),
+    ("Blocks.cs", "MatrixBlocks", "Matrix Blocks"),
     ("Snake.cs", "MatrixSnake", "Matrix Snake"),
     ("Pong.cs", "MatrixPong", "Matrix Pong"),
     ("Breakout.cs", "MatrixBreakout", "Matrix Breakout"),
@@ -52,7 +52,7 @@ class GametypeScriptTests(unittest.TestCase):
 
     def test_scripts_can_be_loaded_together(self):
         # each script keeps its names under its own prefix, so a comma list of all of them cannot collide
-        prefixes = {"Tron.cs": "tron", "Tetris.cs": "tet", "Snake.cs": "snk", "Pong.cs": "png", "Retro.cs": "retro", "Breakout.cs": "brk", "Invaders.cs": "inv", "Galaga.cs": "gal", "GalagaReal.cs": "glr", "Pacman.cs": "pm", "Frogger.cs": "frg", "Donkey.cs": "dk"}
+        prefixes = {"Tron.cs": "tron", "Blocks.cs": "tet", "Snake.cs": "snk", "Pong.cs": "png", "Retro.cs": "retro", "Breakout.cs": "brk", "Invaders.cs": "inv", "Galaga.cs": "gal", "GalagaReal.cs": "glr", "Pacman.cs": "pm", "Frogger.cs": "frg", "Donkey.cs": "dk"}
         for script, prefix in prefixes.items():
             text = (GAMETYPES / script).read_text()
             for name in re.findall(r"^function (\w+)\(", text, re.M):

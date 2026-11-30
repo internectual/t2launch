@@ -2,7 +2,7 @@
 // Evaluated in memory by the t2launch hook (server.gametype_script); stock clients download nothing.
 // The package is active only while $CurrentMission is MatrixTron.
 //
-// The arena is an upright wall seen side-on (like Tetris.cs and Snake.cs): the engine clamps camera pitch to
+// The arena is an upright wall seen side-on (like Blocks.cs and Snake.cs): the engine clamps camera pitch to
 // about 80 degrees, so a true top-down view is impossible, but a level camera is not clamped. Riders move
 // in the x/z plane (plane Y = up) and everyone shares one arena.
 // Control model: the client's control object is its Camera. Its movement each tick is read as the d-pad

@@ -3,7 +3,7 @@
 // The package is active only while $CurrentMission is MatrixPong.
 //
 // Two paddles, a square ball, a dashed net and big seven-segment scores, all force-field blocks on an upright
-// wall seen side-on (like Tetris.cs and Snake.cs). The first player to join takes the left paddle, the second
+// wall seen side-on (like Blocks.cs and Snake.cs). The first player to join takes the left paddle, the second
 // the right; an empty side is played by the CPU (a beatable one). The ball speeds up with every hit and leaves
 // a paddle at an angle set by where it hit; first to 11 wins and a new match starts shortly after.
 // Controls (stock keybinds): forward and back move your paddle up and down. The client's control object is its

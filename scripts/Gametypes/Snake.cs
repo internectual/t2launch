@@ -4,7 +4,7 @@
 //
 // Classic rules: a 20x20 grid, one step per tick, food grows the snake and speeds the game up, hitting a wall
 // or yourself ends it, no 180-degree turns. Every player gets their own board in a row. The board stands
-// upright (like Tetris.cs) because the engine clamps camera pitch to ~80 degrees, so a true top-down view is
+// upright (like Blocks.cs) because the engine clamps camera pitch to ~80 degrees, so a true top-down view is
 // impossible; a level camera is not clamped.
 // Controls (stock keybinds): forward/back/strafe = up/down/left/right. The client's control object is its
 // Camera; its movement each tick is read as the d-pad.

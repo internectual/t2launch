@@ -30,7 +30,7 @@ does not necessarily make sense as locomotion.
   flight game. There is no ground gait to reuse. Motion interpolation and
   flight pose verification should be tested separately rather than
   applying a run cycle to airborne models.
-- **Grid games:** Tetris and the other board renderers do not use visible
+- **Grid games:** Blocks and the other board renderers do not use visible
   Player skeletons. Keep their display and tile motion separate from
   actor animation.
 

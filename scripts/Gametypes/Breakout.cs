@@ -5,7 +5,7 @@
 // Arcade rules: eight rows of fourteen bricks (yellow 1 point, green 3, orange 5, red 7, two rows each), three
 // lives, the ball speeds up at the 4th and 12th brick and on the first orange and red hits, and the paddle
 // shrinks to half size when the ball first reaches the ceiling. A cleared wall comes back, a little faster.
-// Every player gets their own board in a row on an upright wall, seen side-on (like Tetris.cs and Snake.cs).
+// Every player gets their own board in a row on an upright wall, seen side-on (like Blocks.cs and Snake.cs).
 // Controls (stock keybinds): strafe moves the paddle, fire serves (the ball is also served after a few seconds).
 // The client's control object is its Camera; its movement each tick is read as the d-pad.
 
