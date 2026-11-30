@@ -309,6 +309,7 @@ function girActor(%armor, %scale, %x, %y, %z, %yaw)
    %p = new Player() {
       dataBlock = %armor;
    };
+   %p.girActor = true;                          // no client: the weapon HUD calls are skipped (WeaponImage::onMount below)
    %p.setScale(%scale SPC %scale SPC %scale);
    %p.setTransform(%x SPC %y SPC %z SPC "0 0 1" SPC %yaw);
    %p.setVelocity("0 0 0");
@@ -676,7 +677,7 @@ function girPlaceClimber(%cl)
       else
          %cl.girClimber.stopThread(0);
    }
-   if (%anim $= "run" && isFunction("arcadeActorKeepLoop"))
+   if (%anim $= "run" && $ArcadeActors::Loaded)            // this engine has no isFunction()
       arcadeActorKeepLoop(%cl.girClimber);
 }
 
@@ -1867,6 +1868,28 @@ package T2LaunchGirders
       if (%obj.girProp)
          return;
       Parent::onCollision(%data, %obj, %col);
+   }
+
+   // the brute's mortar and the climber's lance are mounted on players with no client, so the stock HUD updates in
+   // onMount / onUnmount would call a missing object; only the arm pose is kept
+   function WeaponImage::onMount(%this, %obj, %slot)
+   {
+      if (%obj.girActor)
+      {
+         %obj.setArmThread(%this.armThread $= "" ? "look" : %this.armThread);
+         return;
+      }
+      Parent::onMount(%this, %obj, %slot);
+   }
+
+   function WeaponImage::onUnmount(%this, %obj, %slot)
+   {
+      if (%obj.girActor)
+      {
+         %obj.setArmThread("look");
+         return;
+      }
+      Parent::onUnmount(%this, %obj, %slot);
    }
 
    function DMGame::equip(%game, %player)

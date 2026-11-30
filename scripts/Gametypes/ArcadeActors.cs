@@ -1,6 +1,9 @@
 // Server-side driver for the stock ShapeBase script thread and Player action
 // thread. No client assets or modified client required. Visible arcade actors
 // own slot zero; do not call these helpers on a player's controller object.
+// $ArcadeActors::Loaded tells other scripts the helpers are here (this engine has no isFunction()).
+
+$ArcadeActors::Loaded = true;
 
 function arcadeActorFreeze(%obj, %token)
 {
