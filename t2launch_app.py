@@ -1365,10 +1365,12 @@ class Launcher(QApplication):
     def launch_profile(self, name, *, session_overrides=None, session_id=None,
                        load_hook_override=None, show_errors=True, demo_recording=None):
         self.autolaunch_timer.stop()
-        profile = next((p for p in self.settings["profiles"] if p.get("name") == name), None)
+        # read the profile as saved, so edits made outside the settings dialog apply without a restart
+        profile = self._profile_by_name(name)
         if not profile:
             return None
-        game_path = Path(self.settings["game_directory"]).expanduser()
+        game_path = Path((profile.get("options") or {}).get("game.directory") or
+                         self.settings["game_directory"]).expanduser()
         if not game_path.is_dir():
             if show_errors:
                 self.tray.showMessage("Game folder needed", "Choose the Tribes 2 folder in Settings.", QSystemTrayIcon.Warning)

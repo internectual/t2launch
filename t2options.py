@@ -102,6 +102,11 @@ OPTIONS = (
            choices=("client", "dedicated"), env="T2LAUNCH_EXECUTABLE", tab="game",
            help="client runs the game (tribes2.dynamic); dedicated runs the dedicated server "
                 "(tribes2d.dynamic) with -dedicated, which has no window, video or sound."),
+    Option("game.directory", "Executable", "Game folder for this profile", "text", "", tab="game",
+           file_dialog="directory",
+           help="Run this profile from another Tribes 2 folder, for example a lean dedicated-server copy "
+                "without client-only map packs (a server sends every pack's datablocks to joining players, "
+                "so a pack there that players lack keeps them out). Empty uses the launcher's game folder."),
     # WON emulator
     Option("won.mode", "WON emulator", "WON emulation", "choice", "off", tab="won",
            choices=WON_MODES, env="T2LAUNCH_WON_MODE",
